@@ -763,6 +763,61 @@ static void test_keys_in_use() {
   CHECK(m.get("fire") == "Q" && m.get("up") == "UpArrow, W");
 }
 
+static void test_shared_keys_and_names() {
+  Model m;
+  auto bind = [&](const char* id, const char* label, const char* key, const char* scope) {
+    Setting s{id, label, "", Kind::KeyBind, key, {}, 0, 0, 1, "", When::Now, "keys", id, nullptr};
+    s.key_scope = scope;
+    m.add(std::move(s));
+  };
+  bind("gas", "Accelerate", "Up", "driving");
+  bind("brake", "Brake", "Down", "driving");
+  bind("menu_up", "Menu up", "Up", "menus");
+  bind("pause", "Pause", "Escape", "");
+  const Setting &gas = *m.find("gas"), &brake = *m.find("brake"), &menu_up = *m.find("menu_up"), &pause = *m.find("pause");
+  CHECK(may_share_key(gas, menu_up) && may_share_key(menu_up, gas));
+  CHECK(!may_share_key(gas, brake) && !may_share_key(gas, pause) && !may_share_key(pause, menu_up) && !may_share_key(pause, pause));
+  CHECK(!m.key_user("Up", "gas") && !m.key_user("Up", "menu_up") && !m.key_user("Down", "menu_up"));
+  CHECK(m.key_user("Up", "brake") == &gas && m.key_user("Up", "pause") == &gas && m.key_user("Escape", "gas") == &pause);
+  CHECK(m.key_user("Up") == &gas && m.key_user("Up", "no such id") == &gas);
+
+  // the host's own key names: stored, compared and shown; no name = the key cannot be used
+  Hooks hooks;
+  hooks.key_name = [](ImGuiKey k) {
+    return std::string(k == ImGuiKey_UpArrow ? "Up" : k == ImGuiKey_LeftCtrl ? "Control" : k == ImGuiKey_Escape ? "Escape" : "");
+  };
+  Menu menu(m, nullptr, hooks);
+  menu.add_category("Keys", [] {
+    return std::vector<Row>{Row::setting("gas"), Row::setting("brake"), Row::setting("menu_up"), Row::setting("pause")};
+  });
+  RawInput in;
+  ImGuiKey down = ImGuiKey_None;
+  in.key_down = [&](ImGuiKey k) { return down != ImGuiKey_None && k == down; };
+  auto press = [&](ImGuiKey k) {
+    down = k;
+    menu.update_input(in, 1.0f / 60.0f);
+    down = ImGuiKey_None;
+    menu.update_input(in, 1.0f / 60.0f);
+  };
+  menu.open();
+  menu.update_input(in, 1.0f / 60.0f);
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Down);
+  press(ImGuiKey_Enter);   // on "brake"
+  press(ImGuiKey_UpArrow);
+  CHECK(!menu.capturing() && m.get("brake") == "Down" && menu.status_text() == "Up is already used by Accelerate.");
+  press(ImGuiKey_Enter);
+  press(ImGuiKey_LeftCtrl);
+  CHECK(m.get("brake") == "Control" && menu.status_text().empty());
+  press(ImGuiKey_Enter);
+  press(ImGuiKey_Q);
+  CHECK(!menu.capturing() && m.get("brake") == "Control" && menu.status_text() == "This key cannot be used.");
+  menu.nav(Nav::Down);
+  press(ImGuiKey_Enter);   // on "menu_up": the brake's key, of the other scope
+  press(ImGuiKey_LeftCtrl);
+  CHECK(m.get("menu_up") == "Control" && m.get("brake") == "Control");
+}
+
 static void test_capture_row() {
   std::map<std::string, std::string> applied;
   Model m = make_model(&applied);
@@ -1001,6 +1056,7 @@ int main() {
   test_adopt();
   test_held_direction();
   test_keys_in_use();
+  test_shared_keys_and_names();
   test_capture_row();
   test_direct_open();
   test_ini_text();

@@ -58,7 +58,9 @@ More that a host can use:
   player went to another entry during the visit. `Hooks::closed` is called once each time the menu has closed.
 - **Key rows** (`Kind::KeyBind`). A value may hold several keys, "UpArrow, W"; a press replaces them all. A key that
   another key setting uses is refused and the status line says which one has it. The menu's own shortcut is never
-  taken. Pad X or Delete clears the row. Names are ImGui's; a host with other names translates them in its store.
+  taken. Pad X or Delete clears the row. Settings whose `key_scope` differs ("driving", "menus") are never in use at
+  the same time and may hold the same key; one without a scope shares with nobody. Names are ImGui's, or the host's own
+  with `Hooks::key_name`, which can also turn a key down.
 - **Capture rows** (`Row::capturing`). A row that waits for something only the host can detect, such as an axis or a
   button of a wheel: the host gives functions to begin, to poll each frame and to cancel, and keeps the value itself.
 - **Keys before any section.** A `Setting` with an empty `section` lives at the top of the ini file. One with an

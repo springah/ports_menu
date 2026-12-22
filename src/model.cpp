@@ -200,10 +200,15 @@ int Model::reset_all() {
   return n;
 }
 
+bool may_share_key(const Setting& a, const Setting& b) {
+  return !a.key_scope.empty() && !b.key_scope.empty() && a.key_scope != b.key_scope;
+}
+
 const Setting* Model::key_user(const std::string& key, const std::string& except_id) const {
   const std::string want = lower(trim(key));
+  const Setting* asking = find(except_id);
   for (auto& s : settings_) {
-    if (s->kind != Kind::KeyBind || s->id == except_id) continue;
+    if (s->kind != Kind::KeyBind || s.get() == asking || (asking && may_share_key(*asking, *s))) continue;
     for (const auto& k : split_keys(get(s->id)))
       if (lower(k) == want) return s.get();
   }

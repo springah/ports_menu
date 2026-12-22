@@ -1,0 +1,49 @@
+# Key rows with a scope: the triggers ("driving") and up / down ("menus") may hold the same key; the rest may not.
+size 1280 800
+open
+nav right
+nav rb 2
+nav down 3
+nav a
+nav down 5
+expect focus "pane:Keyboard keys/key_rt"
+# another scope's key is taken, and both rows have it
+nav a
+key UpArrow
+expect value key_rt UpArrow
+expect value key_up "UpArrow, I"
+expect status ""
+shot shared_key
+# a key of the same scope is refused, by name
+nav a
+key S
+expect value key_rt UpArrow
+expect status "S is already used by Left trigger."
+# a row without a scope shares with nobody, in either direction
+nav a
+key Q
+expect value key_rt UpArrow
+expect status "Q is already used by Left shoulder."
+nav up 5
+expect focus "pane:Keyboard keys/key_a"
+nav a
+key UpArrow
+expect value key_a Space
+expect status "UpArrow is already used by Right trigger."
+# the shared key goes from one row and stays with the other
+nav down 5
+press x
+expect value key_rt ""
+expect value key_up "UpArrow, I"
+nav up 5
+nav a
+key UpArrow
+expect value key_a Space
+expect status "UpArrow is already used by Up."
+nav down 5
+nav a
+key I
+expect value key_rt I
+close
+expect ini keys key_rt I
+expect ini keys key_up "UpArrow, I"

@@ -118,8 +118,8 @@ struct Choice {
 
 // Values are text, in the form the store keeps them: "true" / "false", a choice's value, a whole number, a key name.
 // A KeyBind value holds ImGui's key names: one, several separated by commas ("UpArrow, W"), or none (empty). It is
-// kept and shown as it was stored; a key pressed in the menu replaces the whole value. A host that stores other key
-// names translates them in its CallbackStore.
+// kept and shown as it was stored; a key pressed in the menu replaces the whole value. A host whose settings use other
+// key names gives Hooks::key_name.
 struct Setting {
   std::string id;             // unique, stable; also the name in logs and test scripts
   std::string label;          // what the row says
@@ -142,7 +142,13 @@ struct Setting {
   bool keep_unlisted = false;
   std::function<bool(const std::string& value)> accept_unlisted;          // null = any value but an empty one
   std::function<std::string(const std::string& value)> unlisted_label;    // null = the value itself
+
+  // KeyBind only: the part of the game in which the key counts, in a word of the host's own ("driving", "menus"). Two
+  // settings with different scopes are never in use at the same time, so they may hold the same key. Empty (the
+  // default) = everywhere: such a key is shared with no other setting.
+  std::string key_scope;
 };
+bool may_share_key(const Setting& a, const Setting& b);   // both have a scope, and not the same one
 
 bool parse_bool(const std::string& text, bool& out);   // true/false, on/off, yes/no, 1/0 (any case)
 std::vector<std::string> split_keys(const std::string& value);   // a KeyBind value's key names: "Up, W" -> "Up", "W"
@@ -222,7 +228,8 @@ class Model {
   std::string shown(const std::string& id) const;   // a choice's label, a slider's number with its unit, ...
   // A Choice setting's choices, with any kept unlisted value at the end (Setting::keep_unlisted).
   std::vector<Choice> choices(const std::string& id) const;
-  // The KeyBind setting that uses this key, `except_id` aside; null when the key is free.
+  // The KeyBind setting that uses this key, `except_id` and those that may share a key with it aside; null when the
+  // key is free (for `except_id`).
   const Setting* key_user(const std::string& key, const std::string& except_id = std::string()) const;
 
   // Back to the fallback, applying each value that changes. Part of the open menu's session: Undo puts them back.
@@ -444,6 +451,9 @@ struct Hooks {
   // Optional: the menu has closed. Once per close, however it was opened and closed, last of all (after the save and
   // set_paused(false)). Not called when an open Menu is destroyed.
   std::function<void()> closed;
+  // Optional: the host's own name for a key, as its KeyBind values hold it. Null = ImGui's names. An empty answer = the
+  // host cannot use this key: it is refused and the status line says so.
+  std::function<std::string(ImGuiKey)> key_name;
 };
 
 struct Frame {
@@ -499,8 +509,8 @@ class Menu {
   bool nav_is_repeat() const { return nav_repeat_; }
 
   // A key-binding row is waiting for a key: the next key pressed is the binding, Esc or B cancels. A key another
-  // KeyBind setting uses is refused, and the status line says which one has it. The shortcut and the legacy key are
-  // never taken: they close the menu here too.
+  // KeyBind setting uses is refused, and the status line says which one has it, unless the two may share it
+  // (Setting::key_scope). The shortcut and the legacy key are never taken: they close the menu here too.
   bool capturing_key() const { return !capture_id_.empty(); }
   void begin_capture(const std::string& setting_id);
   // A capture row is waiting for the host (see Capture). `label` names it in the log.

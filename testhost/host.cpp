@@ -78,7 +78,13 @@ Host::Host(const std::string& ini_path) {
       {"key_start", "Start", "Enter"},      {"key_back", "Back", "Backspace"},   {"key_l3", "Left stick press", "C"},
       {"key_r3", "Right stick press", "V"},
   };
-  for (auto& b : kBinds) add({b[0], b[1], "", Kind::KeyBind, b[2], {}, 0, 0, 1, "", When::Now, "keys", b[0], nullptr});
+  for (auto& b : kBinds) {
+    Setting s{b[0], b[1], "", Kind::KeyBind, b[2], {}, 0, 0, 1, "", When::Now, "keys", b[0], nullptr};
+    // the triggers count while driving, up and down in the game's own menus: those may share a key
+    if (s.id == "key_lt" || s.id == "key_rt") s.key_scope = "driving";
+    if (s.id == "key_up" || s.id == "key_down") s.key_scope = "menus";
+    add(std::move(s));
+  }
   // Debug
   add({"log_level", "Log detail", "", Kind::Choice, "info", {C("error", "Errors"), C("warn", "Warnings"), C("info", "Normal"), C("debug", "Everything")},
        0, 0, 1, "", When::Now, "debug", "log_level", nullptr});

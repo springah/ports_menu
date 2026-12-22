@@ -575,7 +575,14 @@ bool Menu::update_input(const RawInput& in, float dt) {
         const ImGuiKey key_id = (ImGuiKey)kk;
         if (key_id == sc.key || key_id == sc.legacy_key) continue;
         if (in.key_down(key_id)) {
-          finish_capture(ImGui::GetKeyName(key_id));
+          const std::string name = hooks_.key_name ? hooks_.key_name(key_id) : std::string(ImGui::GetKeyName(key_id));
+          if (name.empty()) {
+            log(std::string("refused ") + ImGui::GetKeyName(key_id) + " for " + capture_id_ + ": the host has no name for it");
+            capture_id_.clear();
+            status("This key cannot be used.", true);
+          } else {
+            finish_capture(name);
+          }
           break;
         }
       }
