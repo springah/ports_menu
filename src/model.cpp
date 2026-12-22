@@ -176,6 +176,15 @@ bool Model::set(const std::string& id, const std::string& value) {
   return true;
 }
 
+bool Model::adopt(const std::string& id, const std::string& value) {
+  const Setting* s = find(id);
+  std::string v;
+  if (!s || !usable(*s, value, v)) return false;
+  keep_if_unlisted(*s, v);
+  value_[id] = stored_[id] = session_[id] = v;
+  return true;
+}
+
 bool Model::reset(const std::string& id) {
   const Setting* s = find(id);
   return s && set(id, s->fallback);

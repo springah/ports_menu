@@ -4,13 +4,28 @@ project(ports_menu CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# The Dear ImGui to build against (1.92.x). A game adds the library with its own ImGui already in the include path
-# and sets PMENU_IMGUI_DIR to that folder; nothing of ImGui is kept in this repository.
+# The Dear ImGui to build against (1.92.x); nothing of ImGui is kept in this repository. Either the folder that holds
+# imgui.h (PMENU_IMGUI_DIR), or, for a game that builds ImGui itself, the name of its CMake target (PMENU_IMGUI_TARGET):
+# the library then takes that target's include folders and defines and links nothing, so the game's one ImGui is the
+# only one in the program.
 set(PMENU_IMGUI_DIR "" CACHE PATH "Folder holding imgui.h (Dear ImGui 1.92.x)")
-option(PMENU_BUILD_TESTHOST "Build the test host and the unit tests (they compile ImGui's sources from PMENU_IMGUI_DIR)" ON)
+set(PMENU_IMGUI_TARGET "" CACHE STRING "Or: the CMake target of the Dear ImGui the game already builds")
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(pmenu_top ON)
+else()
+  set(pmenu_top OFF)   # added by a game: the library alone
+endif()
+option(PMENU_BUILD_TESTHOST "Build the test host and the unit tests (they compile ImGui's sources from PMENU_IMGUI_DIR)" ${pmenu_top})
 set(PMENU_SDL3_DIR "" CACHE PATH "Optional: an SDL3 source folder, for the test host's window mode")
 
-if(NOT PMENU_IMGUI_DIR OR NOT EXISTS "${PMENU_IMGUI_DIR}/imgui.h")
+if(PMENU_IMGUI_TARGET)
+  if(NOT TARGET ${PMENU_IMGUI_TARGET})
+    message(FATAL_ERROR "PMENU_IMGUI_TARGET: there is no target named ${PMENU_IMGUI_TARGET} (add ImGui before this library)")
+  endif()
+  if(PMENU_BUILD_TESTHOST)
+    message(FATAL_ERROR "The test host builds ImGui from its folder: set PMENU_IMGUI_DIR instead of PMENU_IMGUI_TARGET")
+  endif()
+elseif(NOT PMENU_IMGUI_DIR OR NOT EXISTS "${PMENU_IMGUI_DIR}/imgui.h")
   message(FATAL_ERROR "Set PMENU_IMGUI_DIR to a folder with imgui.h (Dear ImGui 1.92.x)")
 endif()
 
@@ -20,7 +35,13 @@ add_library(ports_menu STATIC
   src/shortcut.cpp
   src/pages.cpp
   src/menu.cpp)
-target_include_directories(ports_menu PUBLIC include "${PMENU_IMGUI_DIR}")
+target_include_directories(ports_menu PUBLIC include)
+if(PMENU_IMGUI_TARGET)
+  target_include_directories(ports_menu PUBLIC $<TARGET_PROPERTY:${PMENU_IMGUI_TARGET},INTERFACE_INCLUDE_DIRECTORIES>)
+  target_compile_definitions(ports_menu PUBLIC $<TARGET_PROPERTY:${PMENU_IMGUI_TARGET},INTERFACE_COMPILE_DEFINITIONS>)
+else()
+  target_include_directories(ports_menu PUBLIC "${PMENU_IMGUI_DIR}")
+endif()
 
 if(PMENU_BUILD_TESTHOST)
   add_library(pmenu_imgui STATIC

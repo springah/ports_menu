@@ -188,6 +188,7 @@ bool RowsPage::nav(Menu& menu, Nav n) {
       const int d = n == Nav::Left ? -1 : 1;
       if (r.type == Row::Type::Setting) {
         const Setting* s = menu.model().find(r.setting_id);
+        if (s && s->kind == Kind::Toggle && menu.nav_is_repeat()) return true;
         if (s && s->kind != Kind::KeyBind) {
           if (menu.model().step(s->id, d)) menu.log("set " + s->id + " = " + menu.model().get(s->id));
           return true;   // at the end of its range the row keeps the cursor

@@ -498,7 +498,11 @@ void Menu::make_navs(const RawInput& in, float dt) {
       if (repeat_[i] >= first && (before < first || std::floor((repeat_[i] - first) / every) != std::floor((before - first) / every)))
         fire = true;
     }
-    if (fire && emit && !capturing()) nav((Nav)i);
+    if (fire && emit && !capturing()) {
+      nav_repeat_ = was;
+      nav((Nav)i);
+      nav_repeat_ = false;
+    }
   }
 }
 

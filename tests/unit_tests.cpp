@@ -625,6 +625,83 @@ static void test_defaults() {
   CHECK(m.reset_all() == 0);
 }
 
+// The host changed and stored a setting itself while the menu was open: not applied, not saved again, not undone.
+static void test_adopt() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  m.begin_session();
+  m.set("n", "70");
+  applied.clear();
+  CHECK(m.adopt("t", "yes") && m.get("t") == "true" && applied.empty());
+  CHECK(!m.adopt("t", "maybe") && !m.adopt("no such id", "1") && m.get("t") == "true");
+  CHECK(m.undo() == 1 && m.get("t") == "true" && m.get("n") == "50" && !m.session_changed() && !m.unsaved());
+  std::string written;
+  CallbackStore store(nullptr, [&](const std::vector<Change>& c, std::string*) {
+    for (const auto& one : c) written += one.key + " ";
+    return true;
+  });
+  m.set("n", "70");
+  CHECK(m.save(store) && written == "n ");
+  // changed in the menu first, then outside it: the later one stands
+  m.begin_session();
+  m.set("t", "false");
+  CHECK(m.adopt("t", "true") && !m.session_changed() && !m.unsaved());
+}
+
+// A held direction repeats on a slider and does not flip a toggle again and again.
+static void test_held_direction() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("t"), Row::setting("n")}; });
+  RawInput in;
+  in.pads[0].connected = true;
+  auto frames = [&](int n) {
+    for (int i = 0; i < n; ++i) menu.update_input(in, 1.0f / 60.0f);
+  };
+  menu.open_at("One");
+  frames(2);
+  in.pads[0].right = true;
+  frames(60);
+  CHECK(m.get("t") == "true");
+  in.pads[0].right = false;
+  frames(2);
+  in.pads[0].right = true;
+  frames(59);
+  CHECK(m.get("t") == "false");
+  in.pads[0].right = false;
+  frames(2);
+  menu.nav(Nav::Down);
+  in.pads[0].right = true;
+  frames(60);
+  CHECK(m.get_int("n") > 65);
+}
+
+static void test_wants_draw() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("t")}; });
+  auto frame = [&](double time) {
+    Frame f;
+    f.time = time;
+    ImGui::NewFrame();
+    menu.draw(f);
+    ImGui::Render();
+  };
+  CHECK(!menu.wants_draw());
+  menu.open();
+  CHECK(menu.wants_draw());
+  menu.close();
+  CHECK(!menu.wants_draw());
+  menu.notice("Hello", "", Icon(), 1.0f);
+  CHECK(menu.wants_draw());
+  frame(10.0);
+  CHECK(menu.wants_draw());
+  frame(11.5);
+  CHECK(!menu.wants_draw());
+}
+
 static void test_keys_in_use() {
   Model m;
   auto bind = [&](const char* id, const char* label, const char* key) {
@@ -921,6 +998,8 @@ int main() {
   test_load_never_writes();
   test_unlisted_choice();
   test_defaults();
+  test_adopt();
+  test_held_direction();
   test_keys_in_use();
   test_capture_row();
   test_direct_open();
@@ -933,6 +1012,7 @@ int main() {
   test_reopen_after_action();
   test_mouse_remember();
   test_mouse_wait_and_pop();
+  test_wants_draw();   // draws: after test_mouse_remember has given ImGui a display and its font
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

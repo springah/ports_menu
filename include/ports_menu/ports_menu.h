@@ -211,6 +211,10 @@ class Model {
   // The new value, checked and put in its stored form; runs the setting's apply at once (When::Now). False when the
   // value is not valid for the setting or is what it already was.
   bool set(const std::string& id, const std::string& value);
+  // The host changed this setting itself, outside the menu, and has stored it (a fullscreen key that is remembered at
+  // once, say): takes the value without applying it, and with nothing to save or to undo for it. False when the value
+  // is not valid for the setting.
+  bool adopt(const std::string& id, const std::string& value);
   // One step of a row: a toggle flips, a choice moves to its neighbour, a slider moves by its step (dir -1 / +1).
   bool step(const std::string& id, int dir);
   // The value in its stored form, or false when it is not valid for the setting.
@@ -463,6 +467,9 @@ class Menu {
   bool owns_input() const;
 
   void draw(const Frame& f);
+  // Whether draw() has anything to show: the menu is open, or a notice is up. A host whose overlay costs something
+  // while it exists can leave out its ImGui frame when this is false.
+  bool wants_draw() const { return open_ || !notices_.empty(); }
 
   void open();
   void close();
@@ -487,6 +494,9 @@ class Menu {
 
   // Navigation, as update_input makes it (tests send it directly).
   void nav(Nav n);
+  // The event being handled comes from a direction that is still held, not from a new press. A toggle does not flip on
+  // one: held Right would switch it on and off ten times a second.
+  bool nav_is_repeat() const { return nav_repeat_; }
 
   // A key-binding row is waiting for a key: the next key pressed is the binding, Esc or B cancels. A key another
   // KeyBind setting uses is refused, and the status line says which one has it. The shortcut and the legacy key are
@@ -585,6 +595,7 @@ class Menu {
   bool key_was_down_ = false, legacy_was_down_ = false;
   std::map<int, float> repeat_;  // per Nav: seconds held (for repeat)
   std::map<int, bool> was_down_;
+  bool nav_repeat_ = false;
   bool suppress_navs_ = false;   // a row waited this frame: what ended the wait is not also a navigation
 };
 

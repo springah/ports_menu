@@ -65,12 +65,19 @@ More that a host can use:
   empty `key` is not stored at all.
 - **Typed values.** `Setting::keep_unlisted` keeps a value that is not among the choices as one more choice at the
   end, if the host's `accept_unlisted` (optional) agrees.
+- **Changed elsewhere.** `Model::adopt` takes a value the host changed and stored itself, such as a fullscreen key's:
+  nothing is applied, and there is nothing to save or undo for it.
+- **When to draw.** `Menu::wants_draw` is false when neither the menu nor a notice is up, for a host that would rather
+  not build an ImGui frame then.
 - **Defaults.** `Model::reset`, `reset_some` and `reset_all` put settings back to their fallback; "Undo changes"
   still undoes that.
 
 ## Building
 
-The library compiles against the host's Dear ImGui 1.92.x (`PMENU_IMGUI_DIR`). Nothing of ImGui or SDL is kept here.
+The library compiles against the host's Dear ImGui 1.92.x: its folder (`PMENU_IMGUI_DIR`), or, in a game's own CMake
+project that builds ImGui already, the name of that target (`PMENU_IMGUI_TARGET`, set before `add_subdirectory`; the
+game's one ImGui is then the only one in the program). Nothing of ImGui or SDL is kept here. Added by a game, only the
+library is built, not the test host.
 
 Windows (clang, Ninja, below-normal priority, 4 jobs):
 
