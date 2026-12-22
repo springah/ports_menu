@@ -1,4 +1,4 @@
-# The look at three window sizes, every entry of the list, sub pages, notices.
+# The look at three window sizes, every entry of the list, sub pages, notices; then windows that stand on end.
 size 1280 800
 frames 30
 open
@@ -61,3 +61,34 @@ shot w1080_debug_via_lb
 size 3840 2160
 shot w2160_display
 close
+# on end
+icons on
+size 720 1280
+open
+nav rb
+expect focus list:Display
+nav right
+shot p720_display
+nav rb 2
+shot p720_controls
+nav rb
+nav down
+shot p720_achievements
+nav rb 2
+nav down 2
+expect focus pane:Debug/audio_buffer
+shot p720_debug
+nav down 5
+nav a
+shot p720_asks_first
+nav b
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+shot p720_notice
+wait 5
+nav lb 5
+size 800 1280
+shot p800_display
+size 1080 1920
+shot p1080_display
+close
+expect log-count "host told: on screen: Award unlocked" 2

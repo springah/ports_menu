@@ -4,6 +4,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -36,7 +37,12 @@ struct Host {
   std::map<std::string, std::string> applied;   // the last value each apply function ran with
   std::vector<std::string> log;
   std::string update_state = "unchecked";
+  float download = -1.0f;         // the made-up download: 0 to 1 while it runs (ten seconds), else below 0
   bool list_key_down = false;     // the second key (F7) opens the menu on Achievements
+  bool earn_key_down = false;     // F8 earns the next award, also while the list is on the screen
+  std::set<int> earned;           // which awards are unlocked, by number from 0
+  uint64_t awards_version = 0;
+  void earn_next();
   // the stand-in device: what is held this frame, what was held when the wait began, and when that was
   std::vector<std::string> pad_held, pad_held_at_begin;
   double detect_since = 0.0;

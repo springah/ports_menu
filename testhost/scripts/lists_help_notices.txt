@@ -1,0 +1,92 @@
+# Two-line items, a list that changes while it is shown, a text row with the cursor, a long help, the page that asks,
+# the progress row, and where notices sit.
+size 1280 800
+open
+nav down 3
+expect focus list:Achievements
+nav right
+nav down
+expect focus "pane:Achievements/Stand-in award 2"
+shot two_line_list
+# an award earned while the list is up: shown at once, the selection stays on its item
+key F8
+expect focus "pane:Achievements/Stand-in award 2"
+expect log "host told: on screen: Award unlocked"
+frames 20
+shot earned_while_shown
+wait 5
+# the text row takes the cursor; A and Right do nothing on it, Left goes to the list
+nav rb 2
+expect focus pane:Debug/log_level
+shot long_help_other_row
+nav down 2
+expect focus pane:Debug/audio_buffer
+shot long_help
+nav down 3
+expect focus "pane:Debug/Settings file"
+shot text_row_with_cursor
+nav a
+nav right
+expect focus "pane:Debug/Settings file"
+nav left
+expect focus list:Debug
+nav right
+expect focus "pane:Debug/Settings file"
+# notices in the corners; three at a time, the host is told as each one comes up
+nav down
+nav left
+nav right 4
+expect applied notice_position bottom_right
+expect log-count "host told: on screen: Notices appear here" 3
+expect log-count "notice: Notices appear here" 4
+wait 5
+expect log-count "host told: on screen: Notices appear here" 4
+wait 5
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+notice "Settings not saved" "Could not write the settings file (a stand-in message long enough for a second line of it)."
+notice "Third" "The last one stands on top."
+shot notices_bottom_right
+wait 6
+nav left
+expect applied notice_position bottom_left
+frames 20
+shot notice_bottom_left
+wait 5
+# "Undo changes" would put it back; the page that asks: the cursor on the safe button, B is no answer
+nav down
+nav a
+expect focus "pane:Reset all settings/Keep my settings"
+shot asks_first
+nav down
+expect focus "pane:Reset all settings/Reset to defaults"
+nav b
+expect focus "pane:Debug/Reset all settings"
+expect value notice_position bottom_left
+nav a
+expect focus "pane:Reset all settings/Keep my settings"
+nav down 2
+expect focus buttons:Close
+nav up
+expect focus "pane:Reset all settings/Reset to defaults"
+nav a
+expect focus "pane:Debug/Reset all settings"
+expect value notice_position top
+expect applied notice_position top
+wait 5
+# three buttons, and the made-up download
+nav lb
+expect focus "pane:Updates/Look now"
+nav a
+nav down
+nav a
+expect focus "pane:Install version 0.2.0?/Not now"
+wait 5
+shot asks_with_three_buttons
+nav down
+nav a
+expect focus pane:Updates/check_updates
+wait 4
+shot progress_row
+wait 7
+expect status "Installed. It runs from the next start."
+close

@@ -8,7 +8,8 @@
 //   1. Describes its settings once (Setting), each with the function that applies a new value at once.
 //   2. Loads them from its store (IniFile, or a CallbackStore over its own config system) into a Model.
 //   3. Builds a Menu: entries, and the rows of each category.
-//   4. Every frame, open or not:  menu.update_input(raw, dt)  then, inside its ImGui frame,  menu.draw(frame).
+//   4. Every frame, open or not:  menu.update_input(raw, dt)  then, inside its ImGui frame,  menu.draw(frame), with the
+//      font from pick_font(fonts, count, display) for the window's whole size, not only its height.
 //      update_input returns true when the game must not see this frame's input (see "Input" below).
 //   5. Lets its game run on behind the menu (the usual case), or, if it wants to hold the game while the menu is
 //      open, gives Hooks::set_paused (optional; see "Pausing" below).
@@ -171,7 +172,8 @@ class Store {
 // its line and its trailing comment; a new key goes at the end of its section, a new section at the end of the file.
 // An empty section name means the lines before the first [section]; a new key there goes after the last such key, or,
 // when there is none, under the comment the file starts with.
-// Section and key names compare without case. Written through a temporary file and a rename.
+// Section and key names compare without case. Written through a temporary file and a rename. A UTF-8 byte order mark at
+// the start of the file is skipped when reading and stays where it was; a file without one gets none.
 class IniFile final : public Store {
  public:
   explicit IniFile(std::string path, std::string template_text = std::string());
@@ -293,17 +295,22 @@ struct Capture {
 };
 
 struct Row {
-  enum class Type { Setting, Text, Action, Open, Heading, Capture };
+  enum class Type { Setting, Text, Action, Open, Heading, Capture, Progress };
   Type type = Type::Text;
   std::string label;
   std::string setting_id;                                // Setting
-  std::function<std::string()> value;                    // Text, Capture: the right-hand text. Action: the button's
+  std::function<std::string()> value;                    // Text, Capture: the right-hand text. Action: the button's.
+                                                         // Progress: the text on the bar (optional)
   Tone tone = Tone::Normal;                              // Text
   std::function<void()> run;                             // Action
   std::function<std::unique_ptr<Page>()> open;           // Open: makes the sub page
   pmenu::Capture capture;                                // Capture
   std::function<bool()> enabled;                         // null = enabled
   std::string help;                                      // all but Setting: shown like a setting's help
+  // Text, Progress: the row can take the cursor, so that its help can be read (a long path in full, say). A does nothing
+  // on it. Off by default: the cursor passes over such a row.
+  bool takes_cursor = false;
+  std::function<float()> fraction;                       // Progress: how full the bar is, 0 to 1; asked every frame
 
   static Row setting(std::string id);
   static Row text(std::string label, std::function<std::string()> value, Tone tone = Tone::Normal);
@@ -311,12 +318,15 @@ struct Row {
   static Row open_page(std::string label, std::function<std::unique_ptr<Page>()> make);
   static Row heading(std::string label);
   static Row capturing(std::string label, std::function<std::string()> value, pmenu::Capture capture);
+  // A bar for something that runs, such as a download; `text` ("12.3 of 38.7 MB") is drawn on it.
+  static Row progress(std::string label, std::function<float()> fraction, std::function<std::string()> text = nullptr);
 };
 
 // What a page draws into: the right-hand pane, already begun as an ImGui child window.
 struct PaneContext {
   float scale = 1.0f;        // layout scale (Theme sizes are multiplied by it)
   bool focused = false;      // the pad's cursor is in this pane
+  float columns = 1.0f;      // Theme::label_width is multiplied by this as well: under 1 in a window higher than wide
 };
 
 class Page {
@@ -341,6 +351,8 @@ class Page {
 
 // A page of rows: every category, and sub pages such as "Keyboard keys" or an updates page. Rows are asked for
 // every frame, so a page can change as its state does.
+// The help area under the rows is as high as the longest help on the page needs, from two lines to six (what is longer
+// is cut off): it depends on the page's rows, not on the cursor, so the rows stay where they are as the cursor moves.
 class RowsPage final : public Page {
  public:
   RowsPage(std::string title, std::function<std::vector<Row>()> rows);
@@ -368,6 +380,35 @@ class RowsPage final : public Page {
   bool scroll_to_cursor_ = false;
 };
 
+// A page that asks: a title, a few lines of text, and one to three buttons under it, the cursor on the safe one ("Are you
+// sure?" pages, or a paragraph to read with a single button). Made by an Open row or given to Menu::push. B is the same as
+// going back without an answer.
+struct AskButton {
+  std::string label;
+  // Runs after the page has closed: it needs no Menu::pop() (that would close the page below as well), and may push another
+  // page or close the menu. Null = the button only closes the page.
+  std::function<void()> run;
+  bool stays = false;       // the page stays open and `run` decides
+};
+class AskPage final : public Page {
+ public:
+  // `text` is wrapped; a line break in it is kept. `safe` is the button the cursor starts on.
+  AskPage(std::string title, std::string text, std::vector<AskButton> buttons, int safe = 0);
+  std::string title() const override { return title_; }
+  void on_show(Menu& menu) override;
+  void enter(Menu& menu, bool from_below) override;
+  bool can_take_cursor(const Menu&) const override { return !buttons_.empty(); }
+  bool nav(Menu& menu, Nav n) override;
+  void draw(Menu& menu, const PaneContext& ctx) override;
+  std::string describe() const override;
+
+ private:
+  void press(Menu& menu, int i);
+  std::string title_, text_;
+  std::vector<AskButton> buttons_;
+  int safe_ = 0, cursor_ = 0;
+};
+
 // A list with one selected item and its description under it: an achievements list, a list of songs.
 struct ListItem {
   std::string title;
@@ -375,10 +416,18 @@ struct ListItem {
   std::string right;        // right-aligned on the row ("20 G")
   Icon icon;                // optional
   bool done = false;        // shown with a check mark; not done = dimmed
+  // Optional: a second, dimmer line under the title (its translation, say). When any item has one, every row of the list
+  // is as high as two lines, and the box under the list grows to fit its longest item (a second line of `detail` goes
+  // after a line break), up to about half of the page.
+  std::string second;
 };
 class ListPage final : public Page {
  public:
-  ListPage(std::string title, std::function<std::string()> summary, std::function<std::vector<ListItem>()> items);
+  // The items are asked for when the page is shown. A list that can change while it is on the screen gives `version`: any
+  // number that changes when the items do. It is asked every frame while the page is shown, the items only when its answer
+  // is a new one; the selection follows its item.
+  ListPage(std::string title, std::function<std::string()> summary, std::function<std::vector<ListItem>()> items,
+           std::function<uint64_t()> version = nullptr);
   std::string title() const override { return title_; }
   void on_show(Menu&) override;
   void enter(Menu& menu, bool from_below) override;
@@ -393,6 +442,8 @@ class ListPage final : public Page {
   std::string title_;
   std::function<std::string()> summary_;
   std::function<std::vector<ListItem>()> items_;
+  std::function<uint64_t()> version_;
+  uint64_t seen_version_ = 0;
   std::vector<ListItem> cached_;
   int sel_ = 0;
   std::string sel_title_;
@@ -401,7 +452,9 @@ class ListPage final : public Page {
 
 // ------------------------------------------------------------------------------------------------------------------
 // The look. The defaults are the look of the first port's own settings screen; a game changes only what it is asked
-// to. Sizes are at a 720-line window and are multiplied by the layout scale (window height / 720, 1 to 3).
+// to. Sizes are at a 720-line window and are multiplied by the layout scale (the window's shorter side / 720, 1 to 3: its
+// height, unless it stands on end). In a window that is higher than wide the two columns, list_width and label_width, also
+// give way so that the values keep their room, and the menu may be higher than max_height by what it lost in width.
 // ------------------------------------------------------------------------------------------------------------------
 struct Theme {
   float text_px = 18.0f;              // the text size at scale 1 (the host bakes fonts; see pick_font)
@@ -432,8 +485,11 @@ struct Theme {
 };
 
 // Picks the largest of the host's baked fonts that is not larger than theme.text_px * scale (or the smallest).
+ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, const Theme& theme = Theme());
+float layout_scale(ImVec2 display);         // the shorter side / 720, from 1 to 3
+// The same from the height alone: right only for a window that is not higher than wide.
 ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme = Theme());
-float layout_scale(float display_height);   // display_height / 720, from 1 to 3
+float layout_scale(float display_height);
 
 // ------------------------------------------------------------------------------------------------------------------
 // The menu
@@ -454,7 +510,13 @@ struct Hooks {
   // Optional: the host's own name for a key, as its KeyBind values hold it. Null = ImGui's names. An empty answer = the
   // host cannot use this key: it is refused and the status line says so.
   std::function<std::string(ImGuiKey)> key_name;
+  // Optional: a notice is on the screen for the first time. Once per notice, from inside draw(); one that waits for its
+  // turn (three are shown at a time) is told when its turn comes.
+  std::function<void(const std::string& title, const std::string& body)> notice_shown;
 };
+
+// Where notices sit. The first one is nearest the edge; the next ones go below it at the top, above it at the bottom.
+enum class NoticeAt { TopCentre, TopLeft, TopRight, BottomLeft, BottomRight };
 
 struct Frame {
   ImVec2 display = ImVec2(1280, 720);   // the window's size in pixels
@@ -491,7 +553,7 @@ class Menu {
   // For a host's second key: closes the menu when it is open on that entry, else open_at.
   void toggle_at(const std::string& entry_label);
 
-  // A notice at the top of the screen; shown with the menu open or closed; never calls set_paused.
+  // A notice at the edge of the screen (notice_at); shown with the menu open or closed; never calls set_paused.
   void notice(std::string title, std::string body = std::string(), Icon icon = Icon(), float seconds = 0.0f);
   // A line by the buttons (the result of a save, an error).
   void status(std::string text, bool error);
@@ -522,6 +584,7 @@ class Menu {
   Model& model() { return model_; }
   const Theme& theme() const { return theme_; }
   SaveRule save_rule = SaveRule::OnClose;
+  NoticeAt notice_at = NoticeAt::TopCentre;   // may change at any time; notices that are up move there
   std::string footer_text;   // e.g. the version, at the right of the hint line
 
   // Where the cursor is (for tests and logs).

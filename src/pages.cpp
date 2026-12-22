@@ -1,4 +1,4 @@
-// Rows, RowsPage and ListPage.
+// Rows, RowsPage, AskPage and ListPage.
 #include <algorithm>
 #include <cstdio>
 
@@ -51,6 +51,14 @@ Row Row::capturing(std::string label, std::function<std::string()> value, pmenu:
   r.capture = std::move(capture);
   return r;
 }
+Row Row::progress(std::string label, std::function<float()> fraction, std::function<std::string()> text) {
+  Row r;
+  r.type = Type::Progress;
+  r.label = std::move(label);
+  r.fraction = std::move(fraction);
+  r.value = std::move(text);
+  return r;
+}
 
 // ------------------------------------------------------------------------------------------------------------------
 // RowsPage
@@ -59,7 +67,8 @@ RowsPage::RowsPage(std::string title, std::function<std::vector<Row>()> rows)
     : title_(std::move(title)), rows_(std::move(rows)) {}
 
 bool RowsPage::focusable(const Menu& menu, const Row& r) const {
-  if (r.type == Row::Type::Text || r.type == Row::Type::Heading) return false;
+  if (r.type == Row::Type::Heading) return false;
+  if ((r.type == Row::Type::Text || r.type == Row::Type::Progress) && !r.takes_cursor) return false;
   if (r.type == Row::Type::Setting && !const_cast<Menu&>(menu).model().find(r.setting_id)) return false;
   return !r.enabled || r.enabled();
 }
@@ -226,19 +235,29 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
   if (ctx.focused && (!on_remembered_row() || !focusable(menu, cached_[cursor_]))) enter(menu, false);
   const int count = (int)cached_.size();
 
-  // the help of the row under the cursor, and the "next start" note, sit under the rows
+  // the help of the row under the cursor, and the "next start" note, sit under the rows; the room for the help is that of
+  // the longest one on the page (with its "next start" sentence, shown or not), so the rows do not move with the cursor
+  static const char* const kNextStart = "Takes effect at the next start. ";
+  constexpr int kMinHelp = 2, kMaxHelp = 6;
+  const float fs = ImGui::GetFontSize();
+  const float help_w = ImGui::GetContentRegionAvail().x;
   bool any_next_start = false;
-  for (const auto& r : cached_)
-    if (r.type == Row::Type::Setting)
-      if (const Setting* st = m.find(r.setting_id)) any_next_start |= st->when == When::NextStart;
+  int help_lines = kMinHelp;
+  for (const auto& r : cached_) {
+    const Setting* st = r.type == Row::Type::Setting ? m.find(r.setting_id) : nullptr;
+    const bool next_start = st && st->when == When::NextStart;
+    any_next_start |= next_start;
+    const std::string text = (next_start ? kNextStart : "") + (st ? st->help : r.help);
+    help_lines = std::max(help_lines, (int)(ImGui::CalcTextSize(text.c_str(), nullptr, false, help_w).y / fs + 0.5f));
+  }
+  help_lines = std::min(help_lines, kMaxHelp);
   const float line = ImGui::GetTextLineHeightWithSpacing();
-  const float help_h = line * 2.0f + (any_next_start ? line : 0.0f) + t.item_spacing.y * s;
+  const float help_h = line * 2.0f + fs * float(help_lines - kMinHelp) + (any_next_start ? line : 0.0f) + t.item_spacing.y * s;
 
   ImGui::BeginChild("##rows", ImVec2(0.0f, -help_h), ImGuiChildFlags_None, ImGuiWindowFlags_NoNav);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float row_h = t.row_height * s;
-  const float label_w = t.label_width * s;
-  const float fs = ImGui::GetFontSize();
+  const float label_w = t.label_width * s * ctx.columns;
   for (int i = 0; i < count; ++i) {
     const Row& r = cached_[i];
     ImGui::PushID(i);
@@ -269,7 +288,8 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
 
     // the label
     std::string label = st ? st->label : r.label;
-    const ImU32 label_col = col(enabled ? (r.type == Row::Type::Text ? t.dim : t.text) : t.dim);
+    const bool to_read = r.type == Row::Type::Text || r.type == Row::Type::Progress;
+    const ImU32 label_col = col(enabled && !to_read ? t.text : t.dim);
     const float pad = 8.0f * s;
     detail::text_in(dl, ImVec2(a.x + pad, a.y), ImVec2(a.x + label_w - pad, b.y), label_col, label.c_str());
     if (st && st->when == When::NextStart) {
@@ -343,6 +363,12 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     } else if (r.type == Row::Type::Text) {
       const std::string v = r.value ? r.value() : std::string();
       detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), col(detail::tone_colour(t, r.tone)), v.c_str());
+    } else if (r.type == Row::Type::Progress) {
+      const float f = r.fraction ? r.fraction() : 0.0f;
+      const float full = f > 0.0f ? std::min(f, 1.0f) : 0.0f;   // also for a NaN (0 of 0 bytes)
+      dl->AddRectFilled(va, vb, frame, fr);
+      if (full > 0.0f) dl->AddRectFilled(va, ImVec2(va.x + (vb.x - va.x) * full, vb.y), col(t.accent, 0.55f), fr);
+      if (r.value) detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), txt, r.value().c_str(), 0.5f);
     } else if (r.type == Row::Type::Capture) {   // looks like a key row
       dl->AddRectFilled(va, vb, frame, fr);
       const bool waiting = menu.capturing() && is_cursor;
@@ -364,6 +390,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
         activate(menu, r, 1);
       }
     }
+    if (to_read && click_l && focusable(menu, r)) put_cursor(i);
     ImGui::PopID();
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
   }
@@ -376,16 +403,19 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     const Row& r = cached_[cursor_];
     if (const Setting* st = r.type == Row::Type::Setting ? m.find(r.setting_id) : nullptr) {
       help = st->help;
-      if (m.waits_for_restart(st->id)) help = "Takes effect at the next start. " + help;
+      if (m.waits_for_restart(st->id)) help = kNextStart + help;
     } else {
       help = r.help;
     }
   }
+  const ImVec2 help_at = ImGui::GetCursorScreenPos();
+  ImGui::PushClipRect(help_at, ImVec2(help_at.x + help_w, help_at.y + fs * float(help_lines)), true);   // past the most lines
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::PushTextWrapPos(0.0f);
   ImGui::TextUnformatted(help.empty() ? " " : help.c_str());
   ImGui::PopTextWrapPos();
   ImGui::PopStyleColor();
+  ImGui::PopClipRect();
   if (any_next_start) {
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - line);
     ImGui::TextColored(t.marker, "*");
@@ -395,10 +425,94 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
 }
 
 // ------------------------------------------------------------------------------------------------------------------
+// AskPage
+// ------------------------------------------------------------------------------------------------------------------
+AskPage::AskPage(std::string title, std::string text, std::vector<AskButton> buttons, int safe)
+    : title_(std::move(title)), text_(std::move(text)), buttons_(std::move(buttons)) {
+  safe_ = std::clamp(safe, 0, std::max(0, (int)buttons_.size() - 1));
+  cursor_ = safe_;
+}
+
+void AskPage::on_show(Menu&) { cursor_ = safe_; }
+
+void AskPage::enter(Menu&, bool from_below) { cursor_ = from_below && !buttons_.empty() ? (int)buttons_.size() - 1 : safe_; }
+
+std::string AskPage::describe() const { return buttons_.empty() ? title_ : title_ + "/" + buttons_[cursor_].label; }
+
+void AskPage::press(Menu& menu, int i) {
+  const AskButton b = buttons_[i];   // a copy: the page goes away below
+  menu.log("action " + b.label);
+  if (!b.stays) menu.pop();
+  if (b.run) b.run();
+}
+
+bool AskPage::nav(Menu& menu, Nav n) {
+  if (buttons_.empty()) return false;
+  switch (n) {
+    case Nav::Up:
+      if (cursor_ > 0) --cursor_;
+      return true;
+    case Nav::Down:
+      if (cursor_ + 1 >= (int)buttons_.size()) return false;
+      ++cursor_;
+      return true;
+    case Nav::Accept:
+      press(menu, cursor_);
+      return true;
+    case Nav::Right: return true;
+    default: return false;   // Back closes the page, Left goes to the list
+  }
+}
+
+void AskPage::draw(Menu& menu, const PaneContext& ctx) {
+  const Theme& t = menu.theme();
+  const float s = ctx.scale;
+  const ImVec2 avail = ImGui::GetContentRegionAvail();
+  const float pad = 8.0f * s, row_h = t.row_height * s, gap = ImGui::GetStyle().ItemSpacing.y;
+  const int count = (int)buttons_.size();
+
+  // the text as high as it is, as long as the buttons still fit under it (a longer one scrolls with the mouse)
+  const float text_h = ImGui::CalcTextSize(text_.c_str(), nullptr, false, avail.x - 2.0f * pad).y + 1.0f;
+  const float buttons_h = (row_h + gap) * float(count) + 4.0f * gap;
+  ImGui::Dummy(ImVec2(0.0f, 0.0f));
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + pad);
+  ImGui::BeginChild("##text", ImVec2(avail.x - 2.0f * pad, std::clamp(avail.y - buttons_h, 1.0f, text_h)), ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoNav);
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextUnformatted(text_.c_str());
+  ImGui::PopTextWrapPos();
+  ImGui::EndChild();
+  ImGui::Dummy(ImVec2(0.0f, gap));
+
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  int pressed = -1;
+  for (int i = 0; i < count; ++i) {
+    ImGui::PushID(i);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + pad);
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const ImVec2 b(a.x + avail.x - 2.0f * pad, a.y + row_h);
+    ImGui::InvisibleButton("##button", ImVec2(b.x - a.x, row_h));
+    if (ImGui::IsItemClicked()) pressed = i;
+    const bool cursor = ctx.focused && i == cursor_;
+    dl->AddRectFilled(a, b, col(t.frame_bg, 1.0f), t.frame_rounding * s);
+    if (cursor || ImGui::IsItemHovered()) dl->AddRectFilled(a, b, col(t.selected_bg, cursor ? 1.0f : 0.5f), t.frame_rounding * s);
+    if (cursor) detail::cursor_outline(dl, a, b, t, s);
+    detail::text_in(dl, ImVec2(a.x + pad, a.y), ImVec2(b.x - pad, b.y), col(t.text), buttons_[i].label.c_str(), 0.5f);
+    ImGui::PopID();
+  }
+  if (pressed >= 0) {
+    menu.cancel_capture();
+    cursor_ = pressed;
+    press(menu, pressed);   // the menu keeps a closed page until the next input, so this one still stands
+  }
+}
+
+// ------------------------------------------------------------------------------------------------------------------
 // ListPage
 // ------------------------------------------------------------------------------------------------------------------
-ListPage::ListPage(std::string title, std::function<std::string()> summary, std::function<std::vector<ListItem>()> items)
-    : title_(std::move(title)), summary_(std::move(summary)), items_(std::move(items)) {}
+ListPage::ListPage(std::string title, std::function<std::string()> summary, std::function<std::vector<ListItem>()> items,
+                   std::function<uint64_t()> version)
+    : title_(std::move(title)), summary_(std::move(summary)), items_(std::move(items)), version_(std::move(version)) {}
 
 void ListPage::on_show(Menu&) { refresh(); }
 
@@ -406,6 +520,7 @@ void ListPage::enter(Menu&, bool) { select(sel_); }
 
 // The items can change between two shows, so the page remembers which item was selected, not only its number.
 void ListPage::refresh() {
+  if (version_) seen_version_ = version_();   // before the items: a change in between is then seen next time
   cached_ = items_ ? items_() : std::vector<ListItem>();
   scroll_ = true;
   const int count = (int)cached_.size();
@@ -436,15 +551,43 @@ bool ListPage::nav(Menu&, Nav n) {
 void ListPage::draw(Menu& menu, const PaneContext& ctx) {
   const Theme& t = menu.theme();
   const float s = ctx.scale;
-  if (cached_.empty() && items_) refresh();
+  if (cached_.empty() && items_) {
+    refresh();
+  } else if (version_ && version_() != seen_version_) {
+    const int was = sel_;
+    const bool scroll = scroll_;
+    refresh();
+    scroll_ = scroll || sel_ != was;   // a list the mouse has scrolled stays where it is
+  }
   const int count = (int)cached_.size();
   if (sel_ >= count) sel_ = count > 0 ? count - 1 : 0;
   if (summary_) ImGui::TextUnformatted(summary_().c_str());
 
-  const float desc_h = 92.0f * s;
-  bool any_icon = false;
-  for (const auto& it : cached_) any_icon |= it.icon.valid();
-  const float row_h = (any_icon ? 40.0f : t.row_height) * s, icon = 32.0f * s;
+  bool any_icon = false, any_second = false;
+  for (const auto& it : cached_) {
+    any_icon |= it.icon.valid();
+    any_second |= !it.second.empty();
+  }
+  const float two_lines = ImGui::GetFontSize() * 2.0f + 2.0f * s;
+  float row_h = (any_icon ? 40.0f : t.row_height) * s;
+  if (any_second) row_h = std::max(row_h, two_lines + 10.0f * s);
+  const float icon = 32.0f * s, big = 64.0f * s;
+
+  // the box under the list; with second lines as high as its longest item needs, so the list keeps its height as the
+  // selection moves
+  float desc_h = 92.0f * s;
+  if (any_second) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    float need = 0.0f;
+    for (const auto& it : cached_) {
+      const float w = avail.x - 2.0f * st.WindowPadding.x - (it.icon.valid() ? big + st.ItemSpacing.x : 0.0f);
+      auto height = [w](const std::string& text) { return ImGui::CalcTextSize(text.c_str(), nullptr, false, w).y; };
+      need = std::max(need, height(it.title) + st.ItemSpacing.y + height(it.detail) +
+                                (it.second.empty() ? 0.0f : height(it.second) + st.ItemSpacing.y));
+    }
+    desc_h = std::max(desc_h, std::min(need + 2.0f * st.WindowPadding.y + 1.0f, avail.y * 0.5f));
+  }
   ImGui::BeginChild("##list", ImVec2(0.0f, -(desc_h + t.item_spacing.y * s)), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float fs = ImGui::GetFontSize();
@@ -475,7 +618,14 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
     if (any_icon) x += icon + 10.0f * s;
     const float rw = it.right.empty() ? 0.0f : ImGui::CalcTextSize(it.right.c_str()).x + 8.0f * s;
     if (rw > 0.0f) dl->AddText(ImVec2(b.x - rw, ty), c, it.right.c_str());
-    detail::text_in(dl, ImVec2(x, a.y), ImVec2(b.x - rw - 8.0f * s, b.y), c, it.title.c_str());
+    const float tx = b.x - rw - 8.0f * s;
+    if (it.second.empty()) {
+      detail::text_in(dl, ImVec2(x, a.y), ImVec2(tx, b.y), c, it.title.c_str());
+    } else {
+      const float top = a.y + (row_h - two_lines) * 0.5f, bot = top + two_lines;
+      detail::text_in(dl, ImVec2(x, top), ImVec2(tx, top + fs), c, it.title.c_str());
+      detail::text_in(dl, ImVec2(x, bot - fs), ImVec2(tx, bot), col(t.dim), it.second.c_str());
+    }
     ImGui::PopID();
   }
   if (count == 0) ImGui::TextDisabled("Nothing here yet.");
@@ -484,7 +634,6 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
   ImGui::BeginChild("##detail", ImVec2(0.0f, desc_h), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
   if (sel_ >= 0 && sel_ < count) {
     const ListItem& it = cached_[sel_];
-    const float big = 64.0f * s;
     if (it.icon.valid()) {
       const ImVec2 p = ImGui::GetCursorScreenPos();
       ImGui::GetWindowDrawList()->AddImage(ImTextureRef(it.icon.texture), p, ImVec2(p.x + big, p.y + big), it.icon.uv0, it.icon.uv1,
@@ -496,6 +645,7 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextUnformatted(it.title.c_str());
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    if (!it.second.empty()) ImGui::TextUnformatted(it.second.c_str());
     ImGui::TextUnformatted(it.detail.c_str());
     ImGui::PopStyleColor();
     ImGui::PopTextWrapPos();

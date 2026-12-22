@@ -53,7 +53,7 @@ expect ini "" skip_opening false
 # reset all: the cursor is on the way back, which changes nothing
 open
 nav right
-nav down
+nav down 3
 nav a
 expect focus "pane:Reset all settings/Keep my settings"
 shot reset_asks_first

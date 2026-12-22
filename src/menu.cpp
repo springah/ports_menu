@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "draw_util.h"
 
@@ -10,6 +11,18 @@ namespace pmenu {
 using detail::col;
 
 float layout_scale(float display_height) { return std::clamp(display_height / 720.0f, 1.0f, 3.0f); }
+
+float layout_scale(ImVec2 display) { return layout_scale(std::min(display.x, display.y)); }
+
+// How far a window stands on end: 0 when it is not higher than wide, 1 from 5:4 on, so that nothing jumps when a window
+// is resized through a square.
+static float on_end(ImVec2 display) {
+  return display.x > 0.0f ? std::clamp((display.y / display.x - 1.0f) * 4.0f, 0.0f, 1.0f) : 0.0f;
+}
+
+ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, const Theme& theme) {
+  return pick_font(fonts, count, std::min(display.x, display.y), theme);
+}
 
 ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme) {
   const float want = theme.text_px * layout_scale(display_height);
@@ -604,7 +617,7 @@ bool Menu::update_input(const RawInput& in, float dt) {
 // ------------------------------------------------------------------------------------------------------------------
 void Menu::draw(const Frame& f) {
   now_ = f.time;
-  scale_ = layout_scale(f.display.y);
+  scale_ = layout_scale(f.display);
   if (!status_.empty() && now_ >= status_until_) status_.clear();
   const bool pushed = f.font != nullptr;
   if (pushed) ImGui::PushFont(f.font, f.font->LegacySize);
@@ -638,7 +651,11 @@ void Menu::draw_menu(const Frame& f) {
 
   const float margin = t.margin * s;
   const float w = std::min(t.width * s, f.display.x - 2.0f * margin);
-  const float h = std::min(t.max_height * s, f.display.y - 2.0f * margin);
+  // on end the window is narrower than the theme asks for: it gets as much higher, the label column gives way with it, the
+  // left list (its words do not get shorter) half as much
+  const float narrow = t.width > 0.0f ? w / (t.width * s) : 1.0f, end = on_end(f.display);
+  const float h = std::min(t.max_height * s * (1.0f + (1.0f / narrow - 1.0f) * end), f.display.y - 2.0f * margin);
+  const float columns = 1.0f + (narrow - 1.0f) * end, list_part = 1.0f + (std::sqrt(narrow) - 1.0f) * end;
   ImGui::SetNextWindowPos(ImVec2(f.display.x * 0.5f, f.display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
   ImGui::Begin("Settings###ports_menu", nullptr,
@@ -650,7 +667,7 @@ void Menu::draw_menu(const Frame& f) {
   const float row_h = t.row_height * s;
 
   // the left list
-  ImGui::BeginChild("##entries", ImVec2(t.list_width * s, -footer), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
+  ImGui::BeginChild("##entries", ImVec2(t.list_width * s * list_part, -footer), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
   {
     ImDrawList* ldl = ImGui::GetWindowDrawList();
     bool actions_started = false;
@@ -703,6 +720,7 @@ void Menu::draw_menu(const Frame& f) {
     ImGui::SeparatorText(crumb.c_str());
     PaneContext ctx;
     ctx.scale = s;
+    ctx.columns = columns;
     ctx.focused = zone_ == Zone::Pane;
     p->draw(*this, ctx);
   } else if (entry_ >= 0 && entry_ < (int)entries_.size()) {   // an action: say what A does
@@ -743,8 +761,10 @@ void Menu::draw_menu(const Frame& f) {
     std::string hint = "A choose   B back   " + (clears.empty() ? "" : "X " + clears + "   ") + "LB / RB page   " + shortcut_words() + " closes";
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextUnformatted(hint.c_str());
-    if (!footer_text.empty()) {
-      const float fw = ImGui::CalcTextSize(footer_text.c_str()).x;
+    const float fw = ImGui::CalcTextSize(footer_text.c_str()).x;
+    // on end the hint may need the whole line: the footer text is left out then
+    const bool room = end <= 0.0f || ImGui::GetItemRectSize().x + t.item_spacing.x * s + fw <= ImGui::GetContentRegionAvail().x;
+    if (!footer_text.empty() && room) {
       ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - t.window_padding.x * s - fw));
       ImGui::TextUnformatted(footer_text.c_str());
     }
@@ -761,16 +781,24 @@ void Menu::draw_notices(const Frame& f) {
   const float s = scale_;
   constexpr int kMaxShown = 3;
   int live = 0;
+  std::vector<std::pair<std::string, std::string>> first_shown;
   for (auto& n : notices_) {
     if (n.t0 >= 0.0) ++live;
     else if (live < kMaxShown) {
       n.t0 = now_;
       ++live;
+      if (hooks_.notice_shown) first_shown.emplace_back(n.title, n.body);
     }
   }
   notices_.erase(std::remove_if(notices_.begin(), notices_.end(), [&](const NoticeItem& n) { return n.t0 >= 0.0 && now_ - n.t0 >= n.seconds; }),
                  notices_.end());
-  float y = 12.0f * s;
+  const float edge = 12.0f * s, width = std::min(t.notice_width * s, f.display.x - 2.0f * edge);
+  const bool bottom = notice_at == NoticeAt::BottomLeft || notice_at == NoticeAt::BottomRight;
+  const bool left = notice_at == NoticeAt::TopLeft || notice_at == NoticeAt::BottomLeft;
+  const bool right = notice_at == NoticeAt::TopRight || notice_at == NoticeAt::BottomRight;
+  const float x = left ? edge : right ? f.display.x - edge : f.display.x * 0.5f;
+  const ImVec2 pivot(left ? 0.0f : right ? 1.0f : 0.5f, bottom ? 1.0f : 0.0f);
+  float y = bottom ? f.display.y - edge : edge;
   int k = 0;
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.window_rounding * s);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.window_padding.x * s, t.window_padding.y * s * 0.8f));
@@ -781,8 +809,8 @@ void Menu::draw_notices(const Frame& f) {
     const float age = float(now_ - n.t0);
     float alpha = age < 0.25f ? age / 0.25f : age > n.seconds - 0.4f ? (n.seconds - age) / 0.4f : 1.0f;
     alpha = std::clamp(alpha, 0.0f, 1.0f);
-    ImGui::SetNextWindowPos(ImVec2(f.display.x * 0.5f, y), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(t.notice_width * s, 0.0f), ImVec2(t.notice_width * s, 10000.0f));
+    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always, pivot);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, 10000.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
     char name[40];
     std::snprintf(name, sizeof name, "##pmenu_notice%d", k++);
@@ -806,12 +834,13 @@ void Menu::draw_notices(const Frame& f) {
       ImGui::PopTextWrapPos();
     }
     ImGui::EndGroup();
-    y += ImGui::GetWindowHeight() + 8.0f * s;
+    y += (ImGui::GetWindowHeight() + 8.0f * s) * (bottom ? -1.0f : 1.0f);
     ImGui::End();
     ImGui::PopStyleVar();
   }
   ImGui::PopStyleColor(2);
   ImGui::PopStyleVar(2);
+  for (const auto& n : first_shown) hooks_.notice_shown(n.first, n.second);   // last: the host may send another one
 }
 
 }  // namespace pmenu

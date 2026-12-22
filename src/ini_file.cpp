@@ -17,6 +17,8 @@
 namespace pmenu {
 namespace {
 
+size_t bom_length(const std::string& text) { return text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; }
+
 std::string trim(const std::string& s) {
   size_t a = 0, b = s.size();
   while (a < b && std::isspace((unsigned char)s[a])) ++a;
@@ -104,7 +106,7 @@ IniFile::IniFile(std::string path, std::string template_text) : path_(std::move(
 bool IniFile::get(const std::string& text, const std::string& section, const std::string& key, std::string& value) {
   const std::string want_s = lower(section), want_k = lower(key);
   std::string cur;
-  for (auto& l : split_lines(text)) {
+  for (auto& l : split_lines(text.substr(bom_length(text)))) {
     std::string sec = section_of(l);
     if (!sec.empty()) {
       cur = sec;
@@ -126,7 +128,8 @@ bool IniFile::get(const std::string& text, const std::string& section, const std
 void IniFile::set(std::string& text, const std::string& section, const std::string& key, const std::string& value) {
   const bool crlf = text.find("\r\n") != std::string::npos;
   const std::string want_s = lower(section), want_k = lower(key);
-  std::vector<std::string> L = split_lines(text);
+  const std::string bom = text.substr(0, bom_length(text));
+  std::vector<std::string> L = split_lines(text.substr(bom.size()));
   std::string cur;
   long sec_last = -1;
   const bool top = want_s.empty();      // the lines before the first section
@@ -175,7 +178,7 @@ void IniFile::set(std::string& text, const std::string& section, const std::stri
       L.push_back(line);
     }
   }
-  std::string out;
+  std::string out = bom;
   for (auto& l : L) {
     out += l;
     out += crlf ? "\r\n" : "\n";

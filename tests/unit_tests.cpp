@@ -1,10 +1,13 @@
-// Unit tests for the model, the ini editing, the shortcut / input contract and what the menu remembers; no window,
-// no picture.
+// Unit tests for the model, the ini editing, the shortcut / input contract, what the menu remembers and where things are
+// drawn; no window, no picture.
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
 
+#include "imgui.h"
+#include "imgui_internal.h"   // the tests look up the library's windows to check their sizes and places
 #include "ports_menu/ports_menu.h"
 
 using namespace pmenu;
@@ -1046,8 +1049,368 @@ static void test_mouse_wait_and_pop() {
   CHECK(ran == 2 && menu.focus_description() == "pane:One/t");
 }
 
+// A byte order mark at the start of the file: skipped when reading, kept when writing, never added.
+static void test_ini_byte_order_mark() {
+  const std::string bom = "\xEF\xBB\xBF";
+  std::string v, t = bom + "[Display]\r\nvsync = on\r\n";
+  CHECK(IniFile::get(t, "display", "vsync", v) && v == "on");
+  IniFile::set(t, "display", "vsync", "off");
+  CHECK(t == bom + "[Display]\r\nvsync = off\r\n");
+  IniFile::set(t, "display", "size", "2");
+  CHECK(t == bom + "[Display]\r\nvsync = off\r\nsize = 2\r\n");
+  std::string top = bom + "first = 1\n\n[a]\nk = 1\n";   // a key on the marked line, before any section
+  CHECK(IniFile::get(top, "", "first", v) && v == "1");
+  IniFile::set(top, "", "first", "2");
+  CHECK(top == bom + "first = 2\n\n[a]\nk = 1\n");
+  std::string sec = bom + "[a]\nk = 1\n";                // a new top key goes after the mark
+  IniFile::set(sec, "", "n", "5");
+  CHECK(sec == bom + "n = 5\n\n[a]\nk = 1\n");
+  std::string only = bom;
+  IniFile::set(only, "a", "k", "1");
+  CHECK(only == bom + "[a]\nk = 1\n");
+  std::string plain = "[a]\nk = 1\n";
+  IniFile::set(plain, "a", "k", "2");
+  CHECK(plain == "[a]\nk = 2\n");
+  const std::string path = "pmenu_unit_bom.ini";
+  {
+    std::ofstream o(path, std::ios::binary);
+    o << bom << "[s]\nt = true\n";
+  }
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  IniFile f(path);
+  m.load(f);
+  CHECK(m.get("t") == "true");
+  m.set("t", "false");
+  CHECK(m.save(f));
+  CHECK(read_all(path) == bom + "[s]\nt = false\n");
+  std::remove(path.c_str());
+}
+
+// Draws one frame, at 1280 x 720 or the size given.
+static void draw_frame(Menu& menu, double time = 0.0, ImVec2 display = ImVec2(1280, 720)) {
+  ImGuiIO& io = ImGui::GetIO();
+  io.DisplaySize = display;
+  io.DeltaTime = 1.0f / 60.0f;
+  Frame f;
+  f.display = display;
+  f.time = time;
+  ImGui::NewFrame();
+  menu.draw(f);
+  ImGui::Render();
+}
+// The library's window whose name holds this, among those drawn in the last frame; null when there is none.
+static ImGuiWindow* drawn_window(const char* part) {
+  ImGuiContext& g = *ImGui::GetCurrentContext();
+  ImGuiWindow* found = nullptr;
+  for (ImGuiWindow* w : g.Windows)
+    if (w->LastFrameActive == g.FrameCount && std::strstr(w->Name, part)) found = w;
+  return found;
+}
+
+static void test_text_and_progress_rows() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  bool takes = false;
+  float done = 0.0f;
+  menu.add_category("One", [&] {
+    Row path = Row::text("Path", [] { return std::string("C:/a/long/path"); });
+    path.takes_cursor = takes;
+    path.help = "C:/a/long/path in full";
+    return std::vector<Row>{Row::setting("t"), path, Row::progress("Load", [&] { return done; }), Row::setting("c")};
+  });
+  menu.add_category("Only text", [&] {
+    Row r = Row::text("Alone", nullptr);
+    r.takes_cursor = takes;
+    return std::vector<Row>{r};
+  });
+  menu.open();
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Down);
+  CHECK(menu.focus_description() == "pane:One/c");       // passed over, as ever
+  menu.nav(Nav::NextEntry);
+  CHECK(menu.focus_description() == "list:Only text");   // nothing there takes the cursor
+  menu.nav(Nav::PrevEntry);
+  menu.nav(Nav::Right);
+  takes = true;
+  menu.nav(Nav::Up);
+  CHECK(menu.focus_description() == "pane:One/Path");    // the progress row did not ask for it
+  menu.nav(Nav::Accept);
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Clear);
+  CHECK(menu.focus_description() == "pane:One/Path" && applied.empty());
+  draw_frame(menu);
+  menu.nav(Nav::Left);
+  CHECK(menu.focus_description() == "list:One");
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Right);
+  CHECK(menu.focus_description() == "pane:Only text/Alone");
+  menu.nav(Nav::PrevEntry);
+  const float zero = 0.0f;
+  for (float f : {-1.0f, 0.4f, 7.0f, zero / zero}) {     // drawn clamped, whatever the host answers
+    done = f;
+    draw_frame(menu);
+  }
+  CHECK(menu.focus_description() == "pane:One/Path");
+}
+
+static void test_ask_page() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  std::string did;
+  auto ask = [&](int safe) {
+    return std::make_unique<AskPage>("Sure?", "A few lines.",
+                                     std::vector<AskButton>{{"Keep", nullptr},
+                                                            {"Do it", [&] { did += "d" + menu.focus_description() + ";"; }},
+                                                            {"Look", [&] { did += "l"; }, true}},
+                                     safe);
+  };
+  menu.add_category("One", [&] {
+    return std::vector<Row>{Row::setting("t"), Row::open_page("Ask", [&] { return ask(0); }), Row::open_page("Ask 2", [&] { return ask(1); })};
+  });
+  menu.open();
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Accept);
+  CHECK(menu.focus_description() == "pane:Sure?/Keep");
+  draw_frame(menu);
+  menu.nav(Nav::Up);
+  CHECK(menu.focus_description() == "pane:Sure?/Keep");
+  menu.nav(Nav::Accept);
+  CHECK(menu.focus_description() == "pane:One/Ask" && did.empty());
+  menu.nav(Nav::Accept);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Back);                                    // no answer
+  CHECK(menu.focus_description() == "pane:One/Ask" && did.empty());
+  menu.nav(Nav::Accept);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Accept);                                  // the page has closed when the function runs
+  CHECK(did == "dpane:One/Ask;");
+  did.clear();
+  menu.nav(Nav::Accept);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Accept);
+  CHECK(did == "l" && menu.focus_description() == "pane:Sure?/Look");   // this one stays
+  menu.nav(Nav::Left);
+  CHECK(menu.focus_description() == "list:One");
+  menu.nav(Nav::Right);
+  CHECK(menu.focus_description() == "pane:Sure?/Keep");   // back on the safe one
+  menu.nav(Nav::Back);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Accept);
+  CHECK(menu.focus_description() == "pane:Sure?/Do it");  // the host's own choice of the safe button
+  menu.close();
+  // a button may close the menu, and may ask again
+  Menu other(m, nullptr, Hooks());
+  other.add_category("One", [&] { return std::vector<Row>{Row::setting("t")}; });
+  other.open();
+  other.push(std::make_unique<AskPage>("A", "", std::vector<AskButton>{{"Next", [&] {
+    other.push(std::make_unique<AskPage>("B", "", std::vector<AskButton>{{"Close", [&] { other.close(); }}}, 9));
+  }}}));
+  other.nav(Nav::Accept);
+  CHECK(other.focus_description() == "pane:B/Close");
+  other.nav(Nav::Accept);
+  CHECK(!other.is_open());
+  // the mouse
+  other.open();
+  int hit = 0;
+  other.push(std::make_unique<AskPage>("C", "Text.", std::vector<AskButton>{{"One", nullptr}, {"Two", [&] { ++hit; }}}));
+  draw_frame(other);
+  draw_frame(other);
+  const ImGuiWindow* text = drawn_window("##text");
+  CHECK(text != nullptr);
+  if (!text) return;
+  ImGuiIO& io = ImGui::GetIO();
+  io.AddMousePosEvent(text->Pos.x + 50.0f, text->Pos.y + text->Size.y + 18.0f + 36.0f + 15.0f);
+  draw_frame(other);
+  draw_frame(other);
+  io.AddMouseButtonEvent(0, true);
+  draw_frame(other);
+  io.AddMouseButtonEvent(0, false);
+  draw_frame(other);
+  CHECK(hit == 1 && other.focus_description() == "pane:One/t");
+  io.AddMousePosEvent(-100.0f, -100.0f);
+}
+
+// The room for the help is the page's, not the row's; two lines as before when nothing needs more.
+static void test_help_room() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  std::string help;
+  menu.add_category("One", [&] {
+    Row a = Row::action("A", "Go", [] {}), b = Row::action("B", "Go", [] {});
+    a.help = "Short.";
+    b.help = help;
+    return std::vector<Row>{a, b};
+  });
+  menu.open();
+  menu.nav(Nav::Right);
+  auto rows_height = [&] {
+    draw_frame(menu);
+    const ImGuiWindow* w = drawn_window("##rows");
+    return w ? w->Size.y : 0.0f;
+  };
+  const float two = rows_height();
+  CHECK(two > 100.0f);
+  help = "1\n2";
+  CHECK(rows_height() == two);
+  help = "1\n2\n3\n4";
+  const float four = rows_height();
+  CHECK(four < two);
+  menu.nav(Nav::Down);
+  CHECK(rows_height() == four);       // the same with the cursor on the long one
+  help = "1\n2\n3\n4\n5\n6";
+  const float six = rows_height();
+  CHECK(six < four);
+  help = "1\n2\n3\n4\n5\n6\n7\n8";
+  CHECK(rows_height() == six);        // the most
+}
+
+static void test_two_line_list() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  bool second = false;
+  std::string detail = "Short.";
+  int asked = 0;
+  uint64_t version = 0;
+  std::vector<std::string> titles{"a", "b", "c"};
+  menu.add_page("List", std::make_unique<ListPage>("List", nullptr, [&] {
+    ++asked;
+    std::vector<ListItem> v;
+    for (const auto& t : titles) {
+      ListItem it;
+      it.title = t;
+      it.detail = detail;
+      if (second && t == "b") it.second = "(second)";
+      v.push_back(it);
+    }
+    return v;
+  }, [&] { return version; }));
+  menu.open();
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Down);
+  auto draw = [&](const char* part) {
+    draw_frame(menu);
+    draw_frame(menu);
+    return drawn_window(part);
+  };
+  const ImGuiWindow* box = draw("##detail");
+  CHECK(box && box->Size.y == 92.0f);
+  const float content = drawn_window("##list")->ContentSize.y;
+  CHECK(asked == 1);                                    // the version is the same: the items are not asked for again
+  second = true;
+  detail = "One line.\nAnother line.\nA third line.";
+  ++version;
+  box = draw("##detail");
+  CHECK(asked == 2);
+  CHECK(box && box->Size.y > 92.0f && box->ScrollMax.y == 0.0f);   // it all fits
+  CHECK(drawn_window("##list")->ContentSize.y > content);
+  const float height = box ? box->Size.y : 0.0f;
+  menu.nav(Nav::Up);
+  box = draw("##detail");
+  CHECK(box && box->Size.y == height);                  // the same for an item without a second line
+  menu.nav(Nav::Down);
+  detail = std::string(60, '\n');
+  ++version;
+  box = draw("##detail");
+  CHECK(box && box->Size.y < 300.0f);                   // about half of the page at the most
+  // a change while the page is shown: the selection goes with its item
+  detail.clear();
+  titles = {"new", "a", "b", "c"};
+  draw_frame(menu);
+  CHECK(menu.focus_description() == "pane:List/b" && asked == 3);
+  ++version;
+  draw_frame(menu);
+  CHECK(menu.focus_description() == "pane:List/b" && asked == 4);
+  CHECK(static_cast<ListPage*>(menu.current_page())->selected() == 2);
+  // without a version nothing changes until the page is shown again
+  int plain = 0;
+  Menu old(m, nullptr, Hooks());
+  old.add_page("List", std::make_unique<ListPage>("List", nullptr, [&] { ++plain; return std::vector<ListItem>(1); }));
+  old.open();
+  draw_frame(old);
+  draw_frame(old);
+  CHECK(plain == 1);
+}
+
+static void test_layout_scale() {
+  for (ImVec2 d : {ImVec2(1280, 720), ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(3840, 2160), ImVec2(1024, 768), ImVec2(640, 480)})
+    CHECK(layout_scale(d) == layout_scale(d.y));
+  CHECK(layout_scale(ImVec2(720, 1280)) == 1.0f);
+  CHECK(layout_scale(ImVec2(1080, 1920)) == 1.5f);
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("t")}; });
+  menu.open();
+  auto list_width = [&](ImVec2 d) {
+    draw_frame(menu, 0.0, d);
+    const ImGuiWindow* w = drawn_window("##entries");
+    return w ? w->Size.x : 0.0f;
+  };
+  CHECK(list_width(ImVec2(1280, 720)) == 210.0f);
+  const float tall = list_width(ImVec2(720, 1280));
+  CHECK(tall < 210.0f && tall > 150.0f);
+  const ImGuiWindow* whole = drawn_window("Settings###ports_menu");
+  CHECK(whole && whole->Size.x <= 720.0f && whole->Pos.y >= 0.0f);
+  const float before = list_width(ImVec2(1000, 1000)), after = list_width(ImVec2(1000, 1002));
+  CHECK(before - after >= 0.0f && before - after < 3.0f);   // no jump when a window is resized through a square
+}
+
+static void test_notice_places() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Hooks h;
+  std::vector<std::string> shown;
+  Menu* self = nullptr;
+  h.notice_shown = [&](const std::string& title, const std::string& body) {
+    shown.push_back(title + "/" + body);
+    if (title == "1") self->notice("5");   // from inside the hook
+  };
+  Menu menu(m, nullptr, h);
+  self = &menu;
+  CHECK(menu.notice_at == NoticeAt::TopCentre);
+  for (const char* n : {"1", "2", "3", "4"}) menu.notice(n, "b", Icon(), 1.0f);
+  CHECK(shown.empty());                      // not before it is drawn
+  draw_frame(menu, 10.0);
+  CHECK((shown == std::vector<std::string>{"1/b", "2/b", "3/b"}));
+  draw_frame(menu, 10.1);
+  draw_frame(menu, 10.2);
+  CHECK(shown.size() == 3);                  // once each, the fourth waits
+  auto at = [&](NoticeAt place) {
+    menu.notice_at = place;
+    draw_frame(menu, 10.3);
+    draw_frame(menu, 10.3);
+  };
+  auto win = [&](int i) { return drawn_window(("##pmenu_notice" + std::to_string(i)).c_str()); };
+  auto left = [&](int i) { return win(i)->Pos.x; };
+  auto right = [&](int i) { return win(i)->Pos.x + win(i)->Size.x; };
+  auto top = [&](int i) { return win(i)->Pos.y; };
+  auto bottom = [&](int i) { return win(i)->Pos.y + win(i)->Size.y; };
+  at(NoticeAt::TopCentre);
+  CHECK(win(0) && win(1) && win(2) && !win(3));
+  CHECK(top(0) == 12.0f && left(0) == 390.0f && top(1) == bottom(0) + 8.0f && top(2) == bottom(1) + 8.0f);
+  at(NoticeAt::TopLeft);
+  CHECK(top(0) == 12.0f && left(0) == 12.0f && top(1) > top(0));
+  at(NoticeAt::TopRight);
+  CHECK(top(0) == 12.0f && right(0) == 1268.0f && top(1) > top(0));
+  at(NoticeAt::BottomRight);
+  CHECK(bottom(0) == 708.0f && right(0) == 1268.0f && bottom(1) == top(0) - 8.0f && bottom(2) == top(1) - 8.0f);
+  at(NoticeAt::BottomLeft);
+  CHECK(bottom(0) == 708.0f && left(2) == 12.0f && bottom(1) == top(0) - 8.0f);
+  draw_frame(menu, 11.5);                    // the first three are over
+  draw_frame(menu, 11.6);
+  CHECK((shown == std::vector<std::string>{"1/b", "2/b", "3/b", "4/b", "5/"}));
+}
+
 int main() {
   ImGui::CreateContext();
+  test_ini_byte_order_mark();
   test_ini_top_keys();
   test_top_keys_and_unstored();
   test_load_never_writes();
@@ -1069,6 +1432,12 @@ int main() {
   test_mouse_remember();
   test_mouse_wait_and_pop();
   test_wants_draw();   // draws: after test_mouse_remember has given ImGui a display and its font
+  test_text_and_progress_rows();   // these draw as well
+  test_ask_page();
+  test_help_room();
+  test_two_line_list();
+  test_notice_places();
+  test_layout_scale();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

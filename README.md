@@ -42,7 +42,7 @@ menu.add_category("Display", [] { return std::vector<pmenu::Row>{pmenu::Row::set
 // every frame, open or not:
 bool menu_owns_input = menu.update_input(raw_input, dt);   // true: the game gets no input this frame
 // ... inside the host's ImGui frame:
-menu.draw({display_size, pmenu::pick_font(fonts, n, display_size.y), time_seconds});
+menu.draw({display_size, pmenu::pick_font(fonts, n, display_size), time_seconds});
 ```
 
 Pausing is not required. Normally the game keeps running behind the menu and only its input is held back (while
@@ -73,6 +73,25 @@ More that a host can use:
   not build an ImGui frame then.
 - **Defaults.** `Model::reset`, `reset_some` and `reset_all` put settings back to their fallback; "Undo changes"
   still undoes that.
+- **Windows that stand on end.** Sizes follow the window's shorter side, and in a window higher than wide the columns
+  give way. Pass the whole display size to `pick_font`, not only its height, so that the text follows too.
+- **Lists.** `ListItem::second` is a second, dimmer line under an item's title, a translation for example. A
+  `ListPage` given a `version` function asks for its items again whenever that number changes while it is shown.
+- **Rows to read.** A text row with `takes_cursor` can be stepped onto, so that its help can show a long path in full.
+  `Row::progress` is a bar with an optional text on it. The room for the help fits the longest help of the page, from
+  two lines to six, so the rows do not move with the cursor.
+- **Notices.** `Menu::notice_at` puts them at the top centre (the default) or in a corner. `Hooks::notice_shown` is
+  called once for each when it first appears; at most three are up at a time and the others wait.
+- **Pages that ask.** `AskPage` is a title, a few lines of text and one to three buttons, the cursor on the safe one.
+  The page closes and then the button's function runs:
+
+```cpp
+pmenu::Row::open_page("Reset all settings", [&] {
+  return std::make_unique<pmenu::AskPage>(
+      "Reset all settings", "Every setting goes back to its default.",
+      std::vector<pmenu::AskButton>{{"Keep my settings", nullptr}, {"Reset to defaults", [&] { model.reset_all(); }}});
+});
+```
 
 ## Building
 
@@ -106,6 +125,9 @@ default is off, the stand-in game running on behind the menu), `mark` (remembers
 `shot <name>`, and `expect` (open, paused, owns, quit, value, shown, applied, focus, waiting, status, ticks-same,
 ticks-moved, game-input, ini, file-has, file-same, log, log-count).
 
-In the test host F7 is the second key (Achievements). Controls has a capture row, whose stand-in device is any pad
-button but B, and the "Keyboard keys" page; Display has a frame rate typed into `testhost/sample.ini`; Debug has the
-key from the top of that file and "Reset all settings". Each start begins from `sample.ini` again.
+In the test host F7 is the second key (Achievements) and F8 earns the next award, also while the list is up. Some
+awards have a second line. Updates has a page that asks and a made-up download with a progress row (Check now, then
+Install). Debug has a long help (Audio buffer), a text row with a long path (Settings file), where notices appear, and
+"Reset all settings", which asks first. Pull the window narrow to see it on end. Controls has a capture row, whose
+stand-in device is any pad button but B, and the "Keyboard keys" page; Display has a frame rate typed into
+`testhost/sample.ini`; Debug also has the key from the top of that file. Each start begins from `sample.ini` again.

@@ -25,6 +25,18 @@ std::vector<std::string> held_buttons(const RawInput& in) {
   }
   return out;
 }
+
+constexpr int kAwards = 24;
+int award_points(int i) { return 10 + (i % 4) * 10; }
+std::string award_title(int i) { return "Stand-in award " + std::to_string(i + 1); }
+
+NoticeAt notice_place(const std::string& v) {
+  return v == "top_left"       ? NoticeAt::TopLeft
+         : v == "top_right"    ? NoticeAt::TopRight
+         : v == "bottom_left"  ? NoticeAt::BottomLeft
+         : v == "bottom_right" ? NoticeAt::BottomRight
+                               : NoticeAt::TopCentre;
+}
 }  // namespace
 
 Host::Host(const std::string& ini_path) {
@@ -89,16 +101,38 @@ Host::Host(const std::string& ini_path) {
   add({"log_level", "Log detail", "", Kind::Choice, "info", {C("error", "Errors"), C("warn", "Warnings"), C("info", "Normal"), C("debug", "Everything")},
        0, 0, 1, "", When::Now, "debug", "log_level", nullptr});
   add({"show_frame_times", "Frame times on screen", "", Kind::Toggle, "false", {}, 0, 0, 1, "", When::Now, "debug", "frame_times", nullptr});
-  add({"audio_buffer", "Audio buffer", "Larger is steadier, smaller answers sooner.", Kind::Choice, "512",
-       {C("256"), C("512"), C("1024"), C("2048")}, 0, 0, 1, "", When::NextStart, "debug", "audio_buffer", nullptr});
+  add({"audio_buffer", "Audio buffer",
+       "Larger is steadier, smaller answers sooner. A help this long shows how the room under the rows fits the longest one "
+       "of the page: the rows above it stay where they are when the cursor comes to this row and leaves it again, and the "
+       "note about the next start keeps a line of its own below.",
+       Kind::Choice, "512", {C("256"), C("512"), C("1024"), C("2048")}, 0, 0, 1, "", When::NextStart, "debug", "audio_buffer", nullptr});
+  add({"notice_position", "Notices appear", "Changing it shows one there.", Kind::Choice, "top",
+       {C("top", "At the top"), C("top_left", "Top left"), C("top_right", "Top right"), C("bottom_left", "Bottom left"),
+        C("bottom_right", "Bottom right")},
+       0, 0, 1, "", When::Now, "debug", "notice_position", [this](const std::string& v) {
+         applied["notice_position"] = v;
+         menu->notice_at = notice_place(v);
+         menu->notice("Notices appear here", model.shown("notice_position"));
+       }});
   add({"skip_opening", "Skip the opening", "Kept at the top of the settings file, before any section.", Kind::Toggle, "false", {}, 0, 0, 1, "",
        When::Now, "", "skip_opening", nullptr});
   // Updates
   add({"check_updates", "Check for a newer version at start", "", Kind::Toggle, "true", {}, 0, 0, 1, "", When::Now, "updates",
        "check_at_start", nullptr});
 
+  for (int i = 0; i < 21; i += 3) earned.insert(i);
+
   store = std::make_unique<IniFile>(ini_path);
   model.load(*store);
+}
+
+void Host::earn_next() {
+  for (int i = 0; i < kAwards; ++i)
+    if (earned.insert(i).second) {
+      ++awards_version;
+      menu->notice("Award unlocked", award_title(i));
+      return;
+    }
 }
 
 void Host::make_icons() {
@@ -153,7 +187,9 @@ void Host::build_menu() {
   hooks.quit = [this] { quit = true; };
   hooks.log = [this](const std::string& l) { log.push_back(l); };
   hooks.closed = [this] { log.push_back("host told: menu gone"); };
+  hooks.notice_shown = [this](const std::string& title, const std::string&) { log.push_back("host told: on screen: " + title); };
   menu = std::make_unique<Menu>(model, store.get(), hooks);
+  menu->notice_at = notice_place(model.get("notice_position"));
   menu->footer_text = "test host 0.1";
 
   menu->add_category("Display", [this] {
@@ -188,18 +224,27 @@ void Host::build_menu() {
   menu->add_page(
       "Achievements",
       std::make_unique<ListPage>(
-          "Achievements", [] { return std::string("7 of 24 unlocked    140 of 480 points"); },
+          "Achievements",
+          [this] {
+            int points = 0, all = 0;
+            for (int i = 0; i < kAwards; ++i) all += award_points(i);
+            for (int i : earned) points += award_points(i);
+            return std::to_string(earned.size()) + " of " + std::to_string(kAwards) + " unlocked    " + std::to_string(points) + " of " +
+                   std::to_string(all) + " points";
+          },
           [this] {
             std::vector<ListItem> items;
-            for (int i = 0; i < 24; ++i) {
+            for (int i = 0; i < kAwards; ++i) {
               ListItem it;
-              char t[64], d[160];
-              std::snprintf(t, sizeof t, "Stand-in award %d", i + 1);
-              std::snprintf(d, sizeof d, "What award %d asks for, in a sentence or two, as a game's list would say it.", i + 1);
-              it.title = t;
-              it.detail = d;
-              it.right = std::to_string(10 + (i % 4) * 10) + " G";
-              it.done = i % 3 == 0 && i < 21;
+              const std::string no = std::to_string(i + 1);
+              it.title = award_title(i);
+              it.detail = "What award " + no + " asks for, in a sentence or two, as a game's list would say it.";
+              if (i % 3 == 1) {   // some have a title and a description in a second language
+                it.second = "(Ersatzpreis Nummer " + no + ")";
+                it.detail += "\n(Was Preis " + no + " verlangt, in einem Satz oder in zwei, so wie es die Liste eines Spiels sagt.)";
+              }
+              it.right = std::to_string(award_points(i)) + " G";
+              it.done = earned.count(i) != 0;
               if (use_icons) {
                 it.icon.texture = (ImTextureID)(uintptr_t)&icons;
                 const float u = (i % 8) / 8.0f, v = (i / 8) / 8.0f;
@@ -209,7 +254,8 @@ void Host::build_menu() {
               items.push_back(it);
             }
             return items;
-          }));
+          },
+          [this] { return awards_version; }));
   menu->add_page(
       "Updates",
       std::make_unique<RowsPage>("Updates",
@@ -225,31 +271,54 @@ void Host::build_menu() {
                                      update_state = "newer";
                                      menu->notice("Update available", "Version 0.2.0 can be installed from the Updates page.");
                                    }));
-                                   Row install = Row::action("Install", "Download and install", [this] { menu->status("Installed. It runs from the next start.", false); });
-                                   install.enabled = [this] { return update_state == "newer"; };
+                                   Row install = Row::open_page("Install", [this] {
+                                     return std::make_unique<AskPage>(
+                                         "Install version 0.2.0?",
+                                         "The made-up download takes ten seconds and the game runs on meanwhile.\n\n"
+                                         "Your settings stay as they are. The new version runs from the next start.",
+                                         std::vector<AskButton>{
+                                             {"Not now", nullptr},
+                                             {"Download and install", [this] { download = 0.0f; }},
+                                             {"Skip this version", [this] {
+                                                update_state = "unchecked";
+                                                menu->status("Version 0.2.0 is skipped.", false);
+                                              }}});
+                                   });
+                                   install.value = [] { return std::string("Download and install"); };
+                                   install.enabled = [this] { return update_state == "newer" && download < 0.0f; };
                                    r.push_back(install);
+                                   if (download >= 0.0f)
+                                     r.push_back(Row::progress("Download", [this] { return download; }, [this] {
+                                       char b[48];
+                                       std::snprintf(b, sizeof b, "%.1f of 38.7 MB", download * 38.7f);
+                                       return std::string(b);
+                                     }));
                                    r.push_back(Row::setting("check_updates"));
                                    return r;
                                  }),
       [this] { return update_state == "newer" ? std::string("new") : std::string(); });
   menu->add_category("Debug", [this] {
+    // too long for its column: the row takes the cursor and its help shows the whole of it
+    const std::string path = "C:/Games/Stand-in Game/a folder with a long name/another folder under it/settings and saves/settings.ini";
+    Row file = Row::text("Settings file", [path] { return path; });
+    file.takes_cursor = true;
+    file.help = path;
     return std::vector<Row>{
         Row::setting("log_level"), Row::setting("show_frame_times"), Row::setting("audio_buffer"),
         Row::text("Build", [] { return std::string("test host, made-up settings"); }, Tone::Dim),
         Row::action("Log folder", "Open", [] {}),
         Row::setting("skip_opening"),
-        Row::open_page("Reset all settings", [this] {   // asks first: a sub page, the cursor on the way back
-          return std::make_unique<RowsPage>("Reset all settings", [this] {
-            std::vector<Row> r;
-            r.push_back(Row::action("Keep my settings", "Back", [this] { menu->pop(); }));
-            r.push_back(Row::action("Every setting on every page", "Reset to defaults", [this] {
-              const int n = model.reset_all();
-              menu->pop();
-              menu->status(n ? "All settings are back to their defaults." : "All settings are at their defaults already.", false);
-            }));
-            r.back().help = "Undo changes puts them back until the menu closes.";
-            return r;
-          });
+        file,
+        Row::setting("notice_position"),
+        Row::open_page("Reset all settings", [this] {   // asks first, the cursor on the way back
+          return std::make_unique<AskPage>(
+              "Reset all settings", "Every setting on every page goes back to its default. Undo changes puts them back until the menu closes.",
+              std::vector<AskButton>{
+                  {"Keep my settings", nullptr},
+                  {"Reset to defaults", [this] {
+                     const int n = model.reset_all();
+                     menu->status(n ? "All settings are back to their defaults." : "All settings are at their defaults already.", false);
+                   }}});
         }),
     };
   });
@@ -284,6 +353,9 @@ void Host::frame(const RawInput& in, float dt, ImVec2 display, ImFont* const* fo
   const bool list_key = in.key_down && in.key_down(ImGuiKey_F7);
   if (list_key && !list_key_down && !menu->capturing()) menu->toggle_at("Achievements");
   list_key_down = list_key;
+  const bool earn_key = in.key_down && in.key_down(ImGuiKey_F8);
+  if (earn_key && !earn_key_down && !menu->capturing()) earn_next();
+  earn_key_down = earn_key;
   const bool menu_owns = menu->update_input(in, dt);
   if (!menu_owns) {
     bool held = in.mouse_down;
@@ -295,6 +367,11 @@ void Host::frame(const RawInput& in, float dt, ImVec2 display, ImFont* const* fo
   }
   if (!paused) ++ticks;
   time += dt;
+  if (download >= 0.0f && (download += dt / 10.0f) >= 1.0f) {
+    download = -1.0f;
+    update_state = "unchecked";
+    menu->status("Installed. It runs from the next start.", false);
+  }
 
   ImGuiIO& io = ImGui::GetIO();
   io.DisplaySize = display;
@@ -303,7 +380,7 @@ void Host::frame(const RawInput& in, float dt, ImVec2 display, ImFont* const* fo
   draw_game_picture(display);
   Frame f;
   f.display = display;
-  f.font = pick_font(fonts, font_count, display.y);
+  f.font = pick_font(fonts, font_count, display);
   f.time = time;
   menu->draw(f);
   ImGui::Render();
