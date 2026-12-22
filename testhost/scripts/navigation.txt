@@ -49,9 +49,11 @@ expect focus "pane:Keyboard keys/key_a"
 nav down 15
 expect focus "pane:Keyboard keys/key_r3"
 nav down
+expect focus "pane:Keyboard keys/All keys"
+nav down
 expect focus buttons:Close
 nav up
-expect focus "pane:Keyboard keys/key_r3"
+expect focus "pane:Keyboard keys/All keys"
 nav b
 expect focus "pane:Controls/Keyboard keys"
 nav b

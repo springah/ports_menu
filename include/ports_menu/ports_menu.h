@@ -21,7 +21,16 @@
 //     matter, and the menu's focus is its own (see Nav).
 //   - One shortcut opens and closes it in every game (Shortcut, defined once in shortcut.cpp).
 //   - It opens with the cursor in the left list, on the page entry it was last on (the first one the first time);
-//     never on an action, also when it was closed from one or by way of one. Each page remembers its own row. Both last as long as the Menu object; nothing of it is stored.
+//     never on an action, also when it was closed from one or by way of one. Each page remembers its own row. Both
+//     last as long as the Menu object; nothing of it is stored. The one exception is Menu::open_at, for a host's
+//     second key: it opens on the entry the host names, with the cursor in that page. The next plain open is again
+//     where the player was before, unless the player went to another entry during that visit.
+//   - Loading never writes. The file is written only when a value was changed from the one that was loaded: a value
+//     the library reads in its own form ("yes" as true, a slider off its step, an unusable value) stays in the file
+//     as it is until then.
+//
+// A host's second key (optional): on its press call menu.toggle_at("Achievements") before that frame's
+// update_input(), and not while menu.capturing() (the key is then the answer to the waiting row).
 //
 // Pausing (contract):
 //   Pausing is not required and is not the expected default. The game normally keeps running behind the open menu
@@ -91,7 +100,8 @@ struct RawInput {
 };
 
 // The menu's own navigation events. update_input() makes them from RawInput; a test can send them with Menu::nav().
-enum class Nav { Up, Down, Left, Right, Accept, Back, PrevEntry, NextEntry };
+// Clear (pad X, keyboard Delete) empties a key row, or sets a capture row back to automatic.
+enum class Nav { Up, Down, Left, Right, Accept, Back, PrevEntry, NextEntry, Clear };
 
 // ------------------------------------------------------------------------------------------------------------------
 // Settings
@@ -107,6 +117,9 @@ struct Choice {
 };
 
 // Values are text, in the form the store keeps them: "true" / "false", a choice's value, a whole number, a key name.
+// A KeyBind value holds ImGui's key names: one, several separated by commas ("UpArrow, W"), or none (empty). It is
+// kept and shown as it was stored; a key pressed in the menu replaces the whole value. A host that stores other key
+// names translates them in its CallbackStore.
 struct Setting {
   std::string id;             // unique, stable; also the name in logs and test scripts
   std::string label;          // what the row says
@@ -117,12 +130,22 @@ struct Setting {
   int min = 0, max = 100, step = 1;         // Slider
   std::string unit;                         // Slider: shown after the number ("%", " ms")
   When when = When::Now;
-  std::string section, key;                 // where the store keeps it
+  // Where the store keeps it. An empty section = the lines at the top of the file, before any [section]. An empty
+  // key = not stored at all: the setting starts at its fallback and is never read or written.
+  std::string section, key;
   // Runs at once on every change (and on Undo), on the thread that draws the menu. Null = nothing to apply live.
   std::function<void(const std::string& value)> apply;
+
+  // Choice only, off by default: keep a value that is not in `choices` (one typed into the file by hand) instead of
+  // taking the fallback. It becomes one more choice at the end of the list, for as long as the Model lives, and is
+  // saved as it was. With no `choices` at all this makes a free-text setting, e.g. what a capture row found.
+  bool keep_unlisted = false;
+  std::function<bool(const std::string& value)> accept_unlisted;          // null = any value but an empty one
+  std::function<std::string(const std::string& value)> unlisted_label;    // null = the value itself
 };
 
 bool parse_bool(const std::string& text, bool& out);   // true/false, on/off, yes/no, 1/0 (any case)
+std::vector<std::string> split_keys(const std::string& value);   // a KeyBind value's key names: "Up, W" -> "Up", "W"
 
 struct Change {
   std::string section, key, value;
@@ -140,6 +163,8 @@ class Store {
 
 // An ini file edited in place: comments, blank lines, unknown keys and the line ends survive; a changed key keeps
 // its line and its trailing comment; a new key goes at the end of its section, a new section at the end of the file.
+// An empty section name means the lines before the first [section]; a new key there goes after the last such key, or,
+// when there is none, under the comment the file starts with.
 // Section and key names compare without case. Written through a temporary file and a rename.
 class IniFile final : public Store {
  public:
@@ -191,6 +216,15 @@ class Model {
   // The value in its stored form, or false when it is not valid for the setting.
   static bool normalise(const Setting& s, const std::string& in, std::string& out);
   std::string shown(const std::string& id) const;   // a choice's label, a slider's number with its unit, ...
+  // A Choice setting's choices, with any kept unlisted value at the end (Setting::keep_unlisted).
+  std::vector<Choice> choices(const std::string& id) const;
+  // The KeyBind setting that uses this key, `except_id` aside; null when the key is free.
+  const Setting* key_user(const std::string& key, const std::string& except_id = std::string()) const;
+
+  // Back to the fallback, applying each value that changes. Part of the open menu's session: Undo puts them back.
+  bool reset(const std::string& id);                      // false when it was at its fallback already
+  int reset_some(const std::vector<std::string>& ids);    // how many changed
+  int reset_all();
 
   // The menu opened: the values to go back to.
   void begin_session();
@@ -205,8 +239,11 @@ class Model {
 
  private:
   Setting* find_mut(const std::string& id);
+  bool usable(const Setting& s, const std::string& in, std::string& out) const;   // normalise, or a kept value
+  void keep_if_unlisted(const Setting& s, const std::string& value);
   std::vector<std::unique_ptr<Setting>> settings_;
   std::map<std::string, std::string> value_, stored_, session_, started_;
+  std::map<std::string, std::vector<Choice>> unlisted_;   // per setting: the values kept beside its choices
 };
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -224,23 +261,45 @@ struct Icon {
   bool valid() const { return texture != ImTextureID_Invalid; }
 };
 
+// A row that waits for something only the host can detect: which axis moved, which button of some device was pressed.
+// It looks and works like a key row: A starts it, the menu's navigation is held while it waits, B or Esc cancels.
+// The host does the detecting and keeps the value itself. A value that should follow Undo and the menu's save can be
+// kept in a Setting without a row of its own (see Setting::keep_unlisted).
+//   begin   the press that chose the row has been let go: start looking (take the rest position of the axes now)
+//   poll    every update_input() from the next one on, until it answers Done (the host has taken the new value) or
+//           GaveUp (nothing came in time, no device). For GaveUp the menu says "Nothing detected."; a host that knows
+//           better calls Menu::status() before it answers.
+//   cancel  B, Esc, a mouse click, or the menu closed while it waited: stop looking, keep the old value
+// Each begin is followed by exactly one of Done, GaveUp or cancel.
+struct Capture {
+  enum class Poll { Waiting, Done, GaveUp };
+  std::function<void()> begin;
+  std::function<Poll()> poll;
+  std::function<void()> cancel;
+  std::function<void()> clear;                 // optional: pad X or Delete on the row (not while it waits)
+  std::string clear_word = "clear";            // what the hint line calls that ("automatic")
+  std::string prompt = "Press or turn it (B or Esc cancels)";   // shown in the row while it waits
+};
+
 struct Row {
-  enum class Type { Setting, Text, Action, Open, Heading };
+  enum class Type { Setting, Text, Action, Open, Heading, Capture };
   Type type = Type::Text;
   std::string label;
   std::string setting_id;                                // Setting
-  std::function<std::string()> value;                    // Text: the right-hand text. Action: the button's text
+  std::function<std::string()> value;                    // Text, Capture: the right-hand text. Action: the button's
   Tone tone = Tone::Normal;                              // Text
   std::function<void()> run;                             // Action
   std::function<std::unique_ptr<Page>()> open;           // Open: makes the sub page
+  pmenu::Capture capture;                                // Capture
   std::function<bool()> enabled;                         // null = enabled
-  std::string help;                                      // Text / Action / Open: shown like a setting's help
+  std::string help;                                      // all but Setting: shown like a setting's help
 
   static Row setting(std::string id);
   static Row text(std::string label, std::function<std::string()> value, Tone tone = Tone::Normal);
   static Row action(std::string label, std::string button, std::function<void()> run);
   static Row open_page(std::string label, std::function<std::unique_ptr<Page>()> make);
   static Row heading(std::string label);
+  static Row capturing(std::string label, std::function<std::string()> value, pmenu::Capture capture);
 };
 
 // What a page draws into: the right-hand pane, already begun as an ImGui child window.
@@ -258,9 +317,11 @@ class Page {
   // A navigation event while the cursor is in this page. Return true when used. Unused events: Back and Left go to
   // the left list (Back pops a sub page first), Down at the bottom goes to the buttons.
   virtual bool nav(Menu& menu, Nav n) = 0;
-  // Called when the cursor comes into the page: from the list, from the buttons (from_below), by LB / RB, or back
-  // from a sub page. Opening the menu does not call it: the cursor starts in the left list.
+  // Called when the cursor comes into the page: from the list, from the buttons (from_below), by LB / RB, back from a
+  // sub page, or by Menu::open_at. A plain open does not call it: the cursor starts in the left list.
   virtual void enter(Menu&, bool from_below) { (void)from_below; }
+  // What Nav::Clear does where the cursor is, in a word for the hint line; empty = nothing.
+  virtual std::string clear_word(const Menu&) const { return std::string(); }
   virtual bool can_take_cursor(const Menu&) const { return true; }
   virtual void draw(Menu& menu, const PaneContext& ctx) = 0;
   // Where the cursor is, in words (tests and logs).
@@ -275,6 +336,7 @@ class RowsPage final : public Page {
   std::string title() const override { return title_; }
   bool nav(Menu& menu, Nav n) override;
   void enter(Menu& menu, bool from_below) override;
+  std::string clear_word(const Menu& menu) const override;
   bool can_take_cursor(const Menu& menu) const override;
   void draw(Menu& menu, const PaneContext& ctx) override;
   std::string describe() const override;
@@ -375,6 +437,9 @@ struct Hooks {
   std::function<void(bool paused)> set_paused;   // optional: true on open, false once closed; null = the game runs on
   std::function<void()> quit;                    // Start + Back held (Shortcut::start_back_quit_hold); null = ignored
   std::function<void(const std::string&)> log;   // one line per thing that happened (optional)
+  // Optional: the menu has closed. Once per close, however it was opened and closed, last of all (after the save and
+  // set_paused(false)). Not called when an open Menu is destroyed.
+  std::function<void()> closed;
 };
 
 struct Frame {
@@ -403,22 +468,36 @@ class Menu {
   void close();
   void toggle() { is_open() ? close() : open(); }
   bool is_open() const { return open_; }
+  // Opens straight onto the page entry with this label, the cursor in its rows (in the list when it has none to take
+  // it); an open menu goes there. False, and nothing happens, when no page entry has that label.
+  bool open_at(const std::string& entry_label);
+  // For a host's second key: closes the menu when it is open on that entry, else open_at.
+  void toggle_at(const std::string& entry_label);
 
   // A notice at the top of the screen; shown with the menu open or closed; never calls set_paused.
   void notice(std::string title, std::string body = std::string(), Icon icon = Icon(), float seconds = 0.0f);
   // A line by the buttons (the result of a save, an error).
   void status(std::string text, bool error);
+  const std::string& status_text() const { return status_; }
 
-  // Pushes a sub page over the current entry's page (B comes back). Used by Row::open_page.
+  // Pushes a sub page over the current entry's page (B comes back). Used by Row::open_page. A row of the sub page may
+  // call pop() (or close()) itself.
   void push(std::unique_ptr<Page> page);
   void pop();
 
   // Navigation, as update_input makes it (tests send it directly).
   void nav(Nav n);
 
-  // A key-binding row is waiting for a key: the next key pressed is the binding, Esc cancels.
+  // A key-binding row is waiting for a key: the next key pressed is the binding, Esc or B cancels. A key another
+  // KeyBind setting uses is refused, and the status line says which one has it. The shortcut and the legacy key are
+  // never taken: they close the menu here too.
   bool capturing_key() const { return !capture_id_.empty(); }
   void begin_capture(const std::string& setting_id);
+  // A capture row is waiting for the host (see Capture). `label` names it in the log.
+  void begin_capture(const std::string& label, const Capture& capture);
+  // Either kind of row is waiting. The menu's navigation is held meanwhile.
+  bool capturing() const { return capturing_key() || capture_ != nullptr; }
+  void cancel_capture();
 
   Model& model() { return model_; }
   const Theme& theme() const { return theme_; }
@@ -459,12 +538,15 @@ class Menu {
     float seconds;
     double t0 = -1.0;
   };
+  void start_session();
+  void drop_sub_pages(Entry& e);
   void select_entry(int i, bool keep_zone);
   void enter_pane(bool from_below);
   std::vector<Button> buttons();
   void draw_menu(const Frame& f);
   void draw_notices(const Frame& f);
   void finish_capture(const std::string& key_name);
+  void poll_capture();
   void make_navs(const RawInput& in, float dt);
 
   Model& model_;
@@ -477,11 +559,17 @@ class Menu {
   bool paused_ = false;
   int entry_ = 0;
   int page_entry_ = -1;          // the last entry_ that was a page: where the menu opens
+  bool direct_ = false;          // came here by open_at and the player has not gone to another entry since
+  int before_entry_ = 0, before_page_entry_ = -1;   // entry_ and page_entry_ from before it: put back on close
+  std::vector<std::unique_ptr<Page>> dropped_;      // closed sub pages, kept until the next update_input: a page may
+                                                    // be closed by one of its own rows
   Zone zone_ = Zone::List;
   int button_ = 0;
   int confirm_entry_ = -1;
-  std::string capture_id_;
-  bool capture_armed_ = false;
+  std::string capture_id_;               // a key row waits: its setting
+  std::shared_ptr<Capture> capture_;     // a capture row waits
+  std::string capture_label_;
+  bool capture_armed_ = false;           // what started the wait has been let go
   std::string status_;
   bool status_error_ = false;
   double status_until_ = 0.0;
@@ -490,13 +578,14 @@ class Menu {
   // input
   bool latch_ = false;          // closed, but something that was down at close is still down
   bool opened_this_frame_ = false;
+  bool just_opened_ = false;    // opened by the host since the last input: what is held now is not a navigation
   bool chord_armed_ = true;     // no chord button held since the last chord
   float chord_held_ = 0.0f;
   bool quit_sent_ = false;
   bool key_was_down_ = false, legacy_was_down_ = false;
   std::map<int, float> repeat_;  // per Nav: seconds held (for repeat)
   std::map<int, bool> was_down_;
-  bool suppress_navs_ = false;   // a key capture ended this frame: its key is not also a navigation
+  bool suppress_navs_ = false;   // a row waited this frame: what ended the wait is not also a navigation
 };
 
 }  // namespace pmenu

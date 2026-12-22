@@ -1,0 +1,92 @@
+# Key rows: a value with two keys, a key in use refused, the shortcut never taken, clearing, "Default keys".
+size 1280 800
+open
+nav right
+nav rb 2
+nav down 3
+nav a
+# two keys: loaded and shown as they are
+expect value key_up "UpArrow, I"
+expect shown key_up "UpArrow, I"
+# a key another row has is refused and the row's value stays
+nav a
+key W
+expect waiting no
+expect value key_a Space
+expect status "W is already used by Right trigger."
+expect log "refused W for key_a: used by key_rt"
+shot key_refused
+# each key of a comma list counts as used
+nav a
+expect status ""
+key I
+expect value key_a Space
+expect status "I is already used by Up."
+nav a
+key UpArrow
+expect value key_a Space
+# the row's own key is not in use by another
+nav a
+key Space
+expect value key_a Space
+expect status ""
+# the shortcut and the legacy key close the menu, as always, and are not taken
+legacy-key F2
+nav a
+key F4
+expect open no
+expect waiting no
+expect value key_a Space
+open
+nav right
+nav a
+nav a
+key F2
+expect open no
+expect value key_a Space
+# a press replaces a whole comma list; one of its own keys may be the one
+open
+nav right
+nav a
+nav down 8
+expect focus "pane:Keyboard keys/key_up"
+shot two_keys_row
+nav a
+key I
+expect value key_up I
+nav a
+key UpArrow
+expect value key_up UpArrow
+# X clears a key row (the hint line says so); its key is free then
+press x
+expect value key_up ""
+expect shown key_up (none)
+shot key_cleared
+nav up 8
+nav a
+key UpArrow
+expect value key_a UpArrow
+key Delete
+expect value key_a ""
+close
+expect ini keys key_a ""
+expect ini keys key_up ""
+# Default keys; Undo puts them back
+open
+nav right
+nav a
+nav down 16
+expect focus "pane:Keyboard keys/All keys"
+nav a
+expect value key_a Space
+expect value key_up UpArrow
+expect applied key_up UpArrow
+expect status "The keys are back to their defaults."
+shot default_keys
+nav down
+nav right
+nav a
+expect value key_a ""
+expect value key_up ""
+close
+expect ini keys key_a ""

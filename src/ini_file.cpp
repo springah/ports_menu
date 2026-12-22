@@ -129,10 +129,14 @@ void IniFile::set(std::string& text, const std::string& section, const std::stri
   std::vector<std::string> L = split_lines(text);
   std::string cur;
   long sec_last = -1;
-  bool in_sec = false, done = false;
+  const bool top = want_s.empty();      // the lines before the first section
+  long top_last = -1, first_sec = -1;   // the last key among them; where the first section starts
+  bool in_sec = top, done = false;
   for (size_t i = 0; i < L.size() && !done; ++i) {
     std::string sec = section_of(L[i]);
     if (!sec.empty()) {
+      if (first_sec < 0) first_sec = (long)i;
+      if (top) break;
       cur = sec;
       in_sec = (cur == want_s);
       if (in_sec) sec_last = (long)i;
@@ -142,7 +146,9 @@ void IniFile::set(std::string& text, const std::string& section, const std::stri
     if (!trim(L[i]).empty()) sec_last = (long)i;
     std::string k;
     size_t eq = 0;
-    if (!key_of(L[i], k, eq) || k != want_k) continue;
+    if (!key_of(L[i], k, eq)) continue;
+    if (top) top_last = (long)i;
+    if (k != want_k) continue;
     size_t c = comment_start(L[i]);
     std::string tail = c == std::string::npos ? std::string() : std::string("    ") + L[i].substr(c);
     L[i] = L[i].substr(0, eq + 1) + " " + value + (value.empty() && tail.empty() ? "" : tail);
@@ -151,7 +157,17 @@ void IniFile::set(std::string& text, const std::string& section, const std::stri
   }
   if (!done) {
     const std::string line = key + " = " + value;
-    if (sec_last >= 0) {
+    if (top && top_last >= 0) {
+      L.insert(L.begin() + top_last + 1, line);
+    } else if (top && first_sec < 0) {
+      L.push_back(line);   // no section at all
+    } else if (top) {
+      // the first key up here: under the file's opening comment (a comment right on the section belongs to that)
+      long at = 0;
+      for (long i = 0; i < first_sec && at == 0; ++i)
+        if (trim(L[i]).empty()) at = i + 1;
+      L.insert(L.begin() + at, {line, std::string()});
+    } else if (sec_last >= 0) {
       L.insert(L.begin() + sec_last + 1, line);
     } else {
       if (!L.empty() && !trim(L.back()).empty()) L.push_back("");

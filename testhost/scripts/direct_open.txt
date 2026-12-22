@@ -1,0 +1,76 @@
+# A host's second key (F7 here) opens straight onto one page, the cursor in it; a plain open afterwards is where the
+# player was before, unless the player went to another entry; the host is told once per close.
+size 1280 800
+# before any plain open: F7 opens on the list, F7 closes; the key never reaches the game
+key F7
+expect open yes
+expect focus "pane:Achievements/Stand-in award 1"
+nav down 2
+shot opened_on_the_list
+key F7
+expect open no
+expect owns no
+expect game-input 0
+expect log-count "host told: menu gone" 1
+# the first plain open is still on the first page
+key F4
+expect focus list:Display
+nav down
+expect focus list:Sound
+key F4
+expect log-count "host told: menu gone" 2
+# opened directly and closed by B, B: the plain open is on Sound, the list page on its own row
+key F7
+expect focus "pane:Achievements/Stand-in award 3"
+press b
+expect focus list:Achievements
+press b
+expect open no
+expect log-count "host told: menu gone" 3
+press start+back
+expect focus list:Sound
+# F7 with the menu open goes there; closing then still leaves the plain open on Sound
+key F7
+expect open yes
+expect focus "pane:Achievements/Stand-in award 3"
+key F4
+expect open no
+key F4
+expect focus list:Sound
+key F4
+# the player moves on during a direct visit: that is remembered
+key F7
+nav rb
+expect focus "pane:Updates/Look now"
+key F4
+key F4
+expect focus list:Updates
+# F7 from another entry's sub page, then from the list itself
+nav up 2
+expect focus list:Controls
+nav right
+nav down 3
+nav a
+expect focus "pane:Keyboard keys/key_a"
+key F7
+expect focus "pane:Achievements/Stand-in award 3"
+key F7
+expect open no
+key F4
+expect focus list:Controls
+close
+expect log-count "host told: menu gone" 8
+# an action and an unknown name open nothing
+open-at Quit
+open-at Nowhere
+expect open no
+expect log-count "open-at: no such page" 2
+expect owns no
+# opened from the game's own menu with A held: that A does nothing in here
+hold a
+open-at Display
+expect focus pane:Display/window_size
+frames 30
+release a
+close
+expect log-count "action " 0

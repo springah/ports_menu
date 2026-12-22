@@ -28,6 +28,7 @@ Menu::Menu(Model& model, Store* store, Hooks hooks, Theme theme)
     : model_(model), store_(store), hooks_(std::move(hooks)), theme_(theme) {}
 
 Menu::~Menu() {
+  if (capture_ && capture_armed_ && capture_->cancel) capture_->cancel();
   if (paused_ && hooks_.set_paused) hooks_.set_paused(false);
 }
 
@@ -87,13 +88,21 @@ std::string Menu::focus_description() const {
 // ------------------------------------------------------------------------------------------------------------------
 // opening and closing; the optional pause hook
 // ------------------------------------------------------------------------------------------------------------------
-void Menu::open() {
-  if (open_) return;
+void Menu::start_session() {
   model_.begin_session();
   open_ = true;
   opened_this_frame_ = true;
+  just_opened_ = true;
   confirm_entry_ = -1;
-  capture_id_.clear();
+  if (!paused_ && hooks_.set_paused) {
+    paused_ = true;
+    hooks_.set_paused(true);
+  }
+  log("open");
+}
+
+void Menu::open() {
+  if (open_) return;
   // never on an action: the last page entry instead, or the first one when there is none yet
   auto is_page = [this](int i) { return i >= 0 && i < (int)entries_.size() && entries_[i].type == Entry::Type::Page; };
   if (!is_page(entry_)) entry_ = page_entry_;
@@ -102,18 +111,41 @@ void Menu::open() {
     while (entry_ < (int)entries_.size() && !is_page(entry_)) ++entry_;
   }
   page_entry_ = entry_;
-  if (!paused_ && hooks_.set_paused) {
-    paused_ = true;
-    hooks_.set_paused(true);
-  }
-  log("open");
+  start_session();
   zone_ = Zone::List;   // always from the left list, on the page entry it was last on
   if (Page* p = current_page()) p->on_show(*this);
 }
 
+bool Menu::open_at(const std::string& entry_label) {
+  int to = -1;
+  for (int i = 0; i < (int)entries_.size() && to < 0; ++i)
+    if (entries_[i].type == Entry::Type::Page && entries_[i].label == entry_label) to = i;
+  if (to < 0) return false;
+  cancel_capture();
+  if (!direct_) {   // where a plain open goes back to, unless the player moves on from here
+    direct_ = true;
+    before_entry_ = entry_;
+    before_page_entry_ = page_entry_;
+  }
+  if (entry_ >= 0 && entry_ < (int)entries_.size()) drop_sub_pages(entries_[entry_]);
+  entry_ = page_entry_ = to;
+  confirm_entry_ = -1;
+  if (!open_) start_session();
+  log("at " + entry_label);
+  zone_ = Zone::List;
+  if (Page* p = current_page()) p->on_show(*this);
+  enter_pane(false);
+  return true;
+}
+
+void Menu::toggle_at(const std::string& entry_label) {
+  if (open_ && entry_label == this->entry_label()) close();
+  else open_at(entry_label);
+}
+
 void Menu::close() {
   if (!open_) return;
-  capture_id_.clear();
+  cancel_capture();
   confirm_entry_ = -1;
   if (save_rule == SaveRule::OnClose && store_ && model_.unsaved()) {
     int n = 0;
@@ -127,12 +159,24 @@ void Menu::close() {
   }
   open_ = false;
   latch_ = true;
-  for (auto& e : entries_) e.stack.clear();
+  for (auto& e : entries_) drop_sub_pages(e);
+  if (direct_) {
+    direct_ = false;
+    entry_ = before_entry_;
+    page_entry_ = before_page_entry_;
+    zone_ = Zone::List;
+  }
   if (paused_) {
     paused_ = false;
     hooks_.set_paused(false);
   }
   log("closed");
+  if (hooks_.closed) hooks_.closed();
+}
+
+void Menu::drop_sub_pages(Entry& e) {
+  for (auto& p : e.stack) dropped_.push_back(std::move(p));
+  e.stack.clear();
 }
 
 bool Menu::owns_input() const { return open_ || latch_ || opened_this_frame_; }
@@ -169,6 +213,7 @@ void Menu::pop() {
   if (entry_ < 0 || entry_ >= (int)entries_.size()) return;
   Entry& e = entries_[entry_];
   if (e.stack.empty()) return;
+  dropped_.push_back(std::move(e.stack.back()));
   e.stack.pop_back();
   log("page closed");
   if (Page* p = current_page()) {
@@ -180,8 +225,9 @@ void Menu::pop() {
 void Menu::select_entry(int i, bool keep_zone) {
   if (i < 0 || i >= (int)entries_.size()) return;
   if (i != entry_) {
-    if (entry_ >= 0 && entry_ < (int)entries_.size()) entries_[entry_].stack.clear();
+    if (entry_ >= 0 && entry_ < (int)entries_.size()) drop_sub_pages(entries_[entry_]);
     entry_ = i;
+    direct_ = false;   // the player went on from where open_at came in: remembered as usual from here
     if (entries_[i].type == Entry::Type::Page) page_entry_ = i;
     confirm_entry_ = -1;
     if (Page* p = current_page()) p->on_show(*this);
@@ -237,9 +283,42 @@ std::vector<Menu::Button> Menu::buttons() {
 // navigation
 // ------------------------------------------------------------------------------------------------------------------
 void Menu::begin_capture(const std::string& setting_id) {
+  cancel_capture();
   capture_id_ = setting_id;
   capture_armed_ = false;   // the key that started it must be let go first
+  status_.clear();          // what the last one was refused for
   log("waiting for a key for " + setting_id);
+}
+
+void Menu::begin_capture(const std::string& label, const Capture& capture) {
+  cancel_capture();
+  capture_ = std::make_shared<Capture>(capture);
+  capture_label_ = label;
+  capture_armed_ = false;   // begin() runs once the press that started it has been let go
+  status_.clear();
+  log("waiting for " + label);
+}
+
+void Menu::cancel_capture() {
+  if (capturing_key()) finish_capture(std::string());
+  if (!capture_) return;
+  const auto c = std::move(capture_);
+  capture_.reset();
+  if (capture_armed_ && c->cancel) c->cancel();
+  log("cancelled " + capture_label_);
+}
+
+void Menu::poll_capture() {
+  const auto c = capture_;   // held: the host may close the menu from inside poll()
+  const Capture::Poll r = c->poll ? c->poll() : Capture::Poll::GaveUp;
+  if (capture_ != c || r == Capture::Poll::Waiting) return;
+  capture_.reset();
+  if (r == Capture::Poll::Done) {
+    log("detected " + capture_label_);
+    return;
+  }
+  log("nothing detected for " + capture_label_);
+  if (status_.empty()) status("Nothing detected.", true);   // unless the host has said why
 }
 
 void Menu::finish_capture(const std::string& key_name) {
@@ -249,13 +328,18 @@ void Menu::finish_capture(const std::string& key_name) {
     log("key capture cancelled");
     return;
   }
+  if (const Setting* other = model_.key_user(key_name, id)) {
+    log("refused " + key_name + " for " + id + ": used by " + other->id);
+    status(key_name + " is already used by " + other->label + ".", true);
+    return;
+  }
   if (model_.set(id, key_name)) log("set " + id + " = " + key_name);
 }
 
 void Menu::nav(Nav n) {
   if (!open_) return;
-  if (capturing_key()) {
-    if (n == Nav::Back) finish_capture(std::string());
+  if (capturing()) {
+    if (n == Nav::Back) cancel_capture();
     return;
   }
   // LB / RB: the previous / next page entry of the list, from anywhere
@@ -370,7 +454,8 @@ bool any_pad_button(const Pad& p) {
 }  // namespace
 
 void Menu::make_navs(const RawInput& in, float dt) {
-  bool held[8] = {};
+  constexpr int kNavs = (int)Nav::Clear + 1;
+  bool held[kNavs] = {};
   for (const Pad& p : in.pads) {
     if (!p.connected) continue;
     held[(int)Nav::Up] |= p.up || p.stick_y < -0.5f;
@@ -381,6 +466,7 @@ void Menu::make_navs(const RawInput& in, float dt) {
     held[(int)Nav::Back] |= p.b;
     held[(int)Nav::PrevEntry] |= p.lb;
     held[(int)Nav::NextEntry] |= p.rb;
+    held[(int)Nav::Clear] |= p.x;
   }
   held[(int)Nav::Up] |= key(in, ImGuiKey_UpArrow);
   held[(int)Nav::Down] |= key(in, ImGuiKey_DownArrow);
@@ -390,13 +476,18 @@ void Menu::make_navs(const RawInput& in, float dt) {
   held[(int)Nav::Back] |= key(in, ImGuiKey_Escape) || key(in, ImGuiKey_Backspace);
   held[(int)Nav::PrevEntry] |= key(in, ImGuiKey_PageUp);
   held[(int)Nav::NextEntry] |= key(in, ImGuiKey_PageDown) || key(in, ImGuiKey_Tab);
+  held[(int)Nav::Clear] |= key(in, ImGuiKey_Delete);
 
-  const bool emit = open_ && !opened_this_frame_ && !suppress_navs_;
-  for (int i = 0; i < 8; ++i) {
+  const bool emit = open_ && !opened_this_frame_ && !just_opened_ && !suppress_navs_;
+  for (int i = 0; i < kNavs; ++i) {
     const bool was = was_down_[i];
     was_down_[i] = held[i];
     if (!held[i]) {
       repeat_[i] = 0.0f;
+      continue;
+    }
+    if (suppress_navs_) {   // held while a row waited: no repeat either, until it is let go
+      repeat_[i] = -1.0e6f;
       continue;
     }
     bool fire = !was;
@@ -407,19 +498,19 @@ void Menu::make_navs(const RawInput& in, float dt) {
       if (repeat_[i] >= first && (before < first || std::floor((repeat_[i] - first) / every) != std::floor((before - first) / every)))
         fire = true;
     }
-    if (fire && emit && !capturing_key()) nav((Nav)i);
+    if (fire && emit && !capturing()) nav((Nav)i);
   }
 }
 
 bool Menu::update_input(const RawInput& in, float dt) {
   opened_this_frame_ = false;
+  dropped_.clear();
   const Shortcut& sc = shortcut();
   bool toggled = false;
 
   // the key (and a former key, for one release)
   const bool k = key(in, sc.key), lk = key(in, sc.legacy_key);
   if ((k && !key_was_down_) || (lk && !legacy_was_down_)) {
-    if (capturing_key()) capture_id_.clear();
     log(std::string("shortcut: ") + ImGui::GetKeyName(k ? sc.key : sc.legacy_key));
     toggle();
     toggled = true;
@@ -456,15 +547,25 @@ bool Menu::update_input(const RawInput& in, float dt) {
   }
   if (toggled && open_) opened_this_frame_ = true;
 
-  // key capture for a key-binding row: the first key pressed after every key was let go
-  suppress_navs_ = capturing_key();
-  if (capturing_key()) {
-    bool pad_b = false;
-    for (const Pad& p : in.pads) pad_b |= p.connected && p.b;
+  // a row that waits: for a key-binding row the first key pressed after every key was let go; a capture row asks the
+  // host, once what chose the row (a key, A, the mouse) was let go
+  suppress_navs_ = capturing();
+  if (capturing()) {
+    bool pad_a = false, pad_b = false;
+    for (const Pad& p : in.pads) {
+      pad_a |= p.connected && p.a;
+      pad_b |= p.connected && p.b;
+    }
     if (!capture_armed_) {
-      if (!any_keyboard_key(in) && !pad_b) capture_armed_ = true;
+      if (!any_keyboard_key(in) && !pad_b && !(capture_ && (pad_a || in.mouse_down))) {
+        capture_armed_ = true;
+        if (const auto c = capture_)
+          if (c->begin) c->begin();
+      }
     } else if (key(in, ImGuiKey_Escape) || pad_b) {
-      finish_capture(std::string());
+      cancel_capture();
+    } else if (capture_) {
+      poll_capture();
     } else if (in.key_down) {
       for (int kk = ImGuiKey_NamedKey_BEGIN; kk < ImGuiKey_GamepadStart; ++kk) {
         const ImGuiKey key_id = (ImGuiKey)kk;
@@ -478,6 +579,7 @@ bool Menu::update_input(const RawInput& in, float dt) {
   }
 
   make_navs(in, dt);
+  just_opened_ = false;
 
   // after closing, the game gets nothing until every key and button that was down is up
   bool anything = in.mouse_down || any_keyboard_key(in);
@@ -555,10 +657,12 @@ void Menu::draw_menu(const Frame& f) {
       const ImVec2 b(a.x + ew, a.y + row_h);
       ImGui::InvisibleButton("##entry", ImVec2(ew, row_h));
       if (ImGui::IsItemClicked()) {
+        cancel_capture();
         if (e.type == Entry::Type::Page) {
           select_entry(i, false);
           zone_ = Zone::List;
         } else {
+          if (i != entry_) direct_ = false;
           entry_ = i;
           zone_ = Zone::List;
           nav(Nav::Accept);
@@ -611,6 +715,7 @@ void Menu::draw_menu(const Frame& f) {
     if (!b[i].enabled) ImGui::EndDisabled();
     if (zone_ == Zone::Buttons && i == button_) detail::cursor_outline(dl, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), t, s);
     if (hit) {
+      cancel_capture();
       log("button " + b[i].label);
       b[i].run();
       if (!open_) break;
@@ -622,7 +727,9 @@ void Menu::draw_menu(const Frame& f) {
     ImGui::TextColored(status_error_ ? t.bad : t.good, "%s", status_.c_str());
   }
   {
-    std::string hint = "A choose   B back   LB / RB page   " + shortcut_words() + " closes";
+    const Page* page = zone_ == Zone::Pane ? current_page() : nullptr;
+    const std::string clears = page ? page->clear_word(*this) : std::string();
+    std::string hint = "A choose   B back   " + (clears.empty() ? "" : "X " + clears + "   ") + "LB / RB page   " + shortcut_words() + " closes";
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
     ImGui::TextUnformatted(hint.c_str());
     if (!footer_text.empty()) {

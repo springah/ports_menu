@@ -1,7 +1,9 @@
 #include "host.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace testhost {
 
@@ -9,6 +11,20 @@ using namespace pmenu;
 
 namespace {
 Choice C(const char* v, const char* l = "") { return Choice{v, l}; }
+
+std::vector<std::string> held_buttons(const RawInput& in) {
+  std::vector<std::string> out;
+  for (const Pad& p : in.pads) {
+    if (!p.connected) continue;
+    const struct { bool down; const char* name; } all[] = {
+        {p.a, "A"},   {p.x, "X"},         {p.y, "Y"},       {p.lb, "LB"}, {p.rb, "RB"},     {p.start, "Start"}, {p.back, "Back"},
+        {p.l3, "L3"}, {p.r3, "R3"},       {p.up, "Up"},     {p.down, "Down"}, {p.left, "Left"}, {p.right, "Right"},
+    };
+    for (const auto& b : all)
+      if (b.down) out.push_back(b.name);
+  }
+  return out;
+}
 }  // namespace
 
 Host::Host(const std::string& ini_path) {
@@ -23,8 +39,16 @@ Host::Host(const std::string& ini_path) {
   add({"fullscreen", "Fullscreen", "", Kind::Toggle, "false", {}, 0, 0, 1, "", When::Now, "display", "fullscreen", nullptr});
   add({"vsync", "V-Sync", "Auto: no tearing and no waiting where the display allows it.", Kind::Choice, "auto",
        {C("auto", "Auto (no tearing, no waiting)"), C("on", "On"), C("off", "Off (may tear)")}, 0, 0, 1, "", When::Now, "display", "vsync", nullptr});
-  add({"frame_rate", "Frame rate", "", Kind::Choice, "60", {C("30"), C("60"), C("120"), C("display", "Match the display")}, 0, 0, 1, "",
-       When::Now, "display", "frame_rate", nullptr});
+  {
+    Setting s{"frame_rate", "Frame rate", "Another rate can be typed into the settings file, from 20 to 1000.", Kind::Choice, "60",
+              {C("30"), C("60"), C("120"), C("display", "Match the display")}, 0, 0, 1, "", When::Now, "display", "frame_rate", nullptr};
+    s.keep_unlisted = true;
+    s.accept_unlisted = [](const std::string& v) {
+      return v.find_first_not_of("0123456789") == std::string::npos && std::atoi(v.c_str()) >= 20 && std::atoi(v.c_str()) <= 1000;
+    };
+    s.unlisted_label = [](const std::string& v) { return v + " (from the file)"; };
+    add(std::move(s));
+  }
   add({"brightness", "Brightness", "Changes the picture behind this menu at once.", Kind::Slider, "100", {}, 50, 150, 5, " %", When::Now,
        "display", "brightness", nullptr});
   add({"renderer", "Renderer", "The graphics interface. Read once, when the game starts.", Kind::Choice, "vulkan",
@@ -39,6 +63,13 @@ Host::Host(const std::string& ini_path) {
        When::Now, "input", "stick_dead_zone", nullptr});
   add({"stick_response", "Stick response", "", Kind::Choice, "linear", {C("linear", "Linear"), C("curve", "Curved"), C("game", "As the game")},
        0, 0, 1, "", When::Now, "input", "stick_response", nullptr});
+  {   // what the capture row found: a free-text setting without a row of its own, so Undo, saving and defaults cover it
+    Setting s{"action_button", "Action button", "", Kind::Choice, "auto", {C("auto", "Automatic")}, 0, 0, 1, "", When::Now, "input",
+              "action_button", nullptr};
+    s.keep_unlisted = true;
+    s.unlisted_label = [](const std::string& v) { return "Pad button " + v; };
+    add(std::move(s));
+  }
   static const char* const kBinds[][3] = {
       {"key_a", "A button", "Space"},       {"key_b", "B button", "LeftShift"},  {"key_x", "X button", "R"},
       {"key_y", "Y button", "E"},           {"key_lt", "Left trigger", "S"},     {"key_rt", "Right trigger", "W"},
@@ -54,6 +85,8 @@ Host::Host(const std::string& ini_path) {
   add({"show_frame_times", "Frame times on screen", "", Kind::Toggle, "false", {}, 0, 0, 1, "", When::Now, "debug", "frame_times", nullptr});
   add({"audio_buffer", "Audio buffer", "Larger is steadier, smaller answers sooner.", Kind::Choice, "512",
        {C("256"), C("512"), C("1024"), C("2048")}, 0, 0, 1, "", When::NextStart, "debug", "audio_buffer", nullptr});
+  add({"skip_opening", "Skip the opening", "Kept at the top of the settings file, before any section.", Kind::Toggle, "false", {}, 0, 0, 1, "",
+       When::Now, "", "skip_opening", nullptr});
   // Updates
   add({"check_updates", "Check for a newer version at start", "", Kind::Toggle, "true", {}, 0, 0, 1, "", When::Now, "updates",
        "check_at_start", nullptr});
@@ -81,6 +114,29 @@ void Host::make_icons() {
   }
 }
 
+Capture Host::detect_pad_button() {
+  Capture c;
+  c.begin = [this] {
+    log.push_back("device: looking");
+    pad_held_at_begin = pad_held;
+    detect_since = time;
+  };
+  c.poll = [this] {
+    for (const auto& b : pad_held) {
+      if (std::find(pad_held_at_begin.begin(), pad_held_at_begin.end(), b) != pad_held_at_begin.end()) continue;
+      model.set("action_button", b);
+      return Capture::Poll::Done;
+    }
+    pad_held_at_begin = pad_held;   // one let go can be pressed again
+    return time - detect_since > 10.0 ? Capture::Poll::GaveUp : Capture::Poll::Waiting;
+  };
+  c.cancel = [this] { log.push_back("device: stopped looking"); };
+  c.clear = [this] { model.reset("action_button"); };
+  c.clear_word = "automatic";
+  c.prompt = "Press a pad button (B or Esc cancels)";
+  return c;
+}
+
 void Host::build_menu() {
   Hooks hooks;
   if (pause_hook)   // optional; by default the stand-in game runs on behind the menu, as the real hosts do
@@ -90,6 +146,7 @@ void Host::build_menu() {
     };
   hooks.quit = [this] { quit = true; };
   hooks.log = [this](const std::string& l) { log.push_back(l); };
+  hooks.closed = [this] { log.push_back("host told: menu gone"); };
   menu = std::make_unique<Menu>(model, store.get(), hooks);
   menu->footer_text = "test host 0.1";
 
@@ -108,11 +165,18 @@ void Host::build_menu() {
     rows.push_back(Row::open_page("Keyboard keys", [this] {
       return std::make_unique<RowsPage>("Keyboard keys", [this] {
         std::vector<Row> r;
+        std::vector<std::string> ids;
         for (auto& s : model.settings())
-          if (s->kind == Kind::KeyBind) r.push_back(Row::setting(s->id));
+          if (s->kind == Kind::KeyBind) ids.push_back(s->id);
+        for (const auto& id : ids) r.push_back(Row::setting(id));
+        r.push_back(Row::action("All keys", "Default keys", [this, ids] {
+          menu->status(model.reset_some(ids) ? "The keys are back to their defaults." : "The keys are at their defaults already.", false);
+        }));
         return r;
       });
     }));
+    rows.push_back(Row::capturing("Action button", [this] { return model.shown("action_button"); }, detect_pad_button()));
+    rows.back().help = "Set by pressing it. The stand-in device is any pad button but B; it stops looking after 10 seconds.";
     return rows;
   });
   menu->add_page(
@@ -162,11 +226,25 @@ void Host::build_menu() {
                                    return r;
                                  }),
       [this] { return update_state == "newer" ? std::string("new") : std::string(); });
-  menu->add_category("Debug", [] {
+  menu->add_category("Debug", [this] {
     return std::vector<Row>{
         Row::setting("log_level"), Row::setting("show_frame_times"), Row::setting("audio_buffer"),
         Row::text("Build", [] { return std::string("test host, made-up settings"); }, Tone::Dim),
         Row::action("Log folder", "Open", [] {}),
+        Row::setting("skip_opening"),
+        Row::open_page("Reset all settings", [this] {   // asks first: a sub page, the cursor on the way back
+          return std::make_unique<RowsPage>("Reset all settings", [this] {
+            std::vector<Row> r;
+            r.push_back(Row::action("Keep my settings", "Back", [this] { menu->pop(); }));
+            r.push_back(Row::action("Every setting on every page", "Reset to defaults", [this] {
+              const int n = model.reset_all();
+              menu->pop();
+              menu->status(n ? "All settings are back to their defaults." : "All settings are at their defaults already.", false);
+            }));
+            r.back().help = "Undo changes puts them back until the menu closes.";
+            return r;
+          });
+        }),
     };
   });
   menu->add_action("Quit", [this] { quit = true; }, "Quit? A again to quit");
@@ -195,6 +273,11 @@ void Host::draw_game_picture(ImVec2 display) {
 
 void Host::frame(const RawInput& in, float dt, ImVec2 display, ImFont* const* fonts, int font_count) {
   // input first: what the menu does not own goes to the game
+  pad_held = held_buttons(in);
+  // the host's second key: straight to the achievements list, and closes again; while a row waits it is only a key
+  const bool list_key = in.key_down && in.key_down(ImGuiKey_F7);
+  if (list_key && !list_key_down && !menu->capturing()) menu->toggle_at("Achievements");
+  list_key_down = list_key;
   const bool menu_owns = menu->update_input(in, dt);
   if (!menu_owns) {
     bool held = in.mouse_down;

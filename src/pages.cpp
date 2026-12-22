@@ -43,6 +43,14 @@ Row Row::heading(std::string label) {
   r.label = std::move(label);
   return r;
 }
+Row Row::capturing(std::string label, std::function<std::string()> value, pmenu::Capture capture) {
+  Row r;
+  r.type = Type::Capture;
+  r.label = std::move(label);
+  r.value = std::move(value);
+  r.capture = std::move(capture);
+  return r;
+}
 
 // ------------------------------------------------------------------------------------------------------------------
 // RowsPage
@@ -105,6 +113,14 @@ std::string RowsPage::describe() const {
   return title_ + "/" + (r.type == Row::Type::Setting ? r.setting_id : r.label);
 }
 
+std::string RowsPage::clear_word(const Menu& menu) const {
+  if (menu.capturing() || cursor_ < 0 || cursor_ >= (int)cached_.size()) return std::string();
+  const Row& r = cached_[cursor_];
+  if (r.type == Row::Type::Capture) return r.capture.clear ? r.capture.clear_word : std::string();
+  const Setting* s = r.type == Row::Type::Setting ? const_cast<Menu&>(menu).model().find(r.setting_id) : nullptr;
+  return s && s->kind == Kind::KeyBind ? "clear" : std::string();
+}
+
 bool RowsPage::activate(Menu& menu, const Row& r, int dir) {
   Model& m = menu.model();
   switch (r.type) {
@@ -118,7 +134,10 @@ bool RowsPage::activate(Menu& menu, const Row& r, int dir) {
       bool changed = false;
       if (s->kind == Kind::Choice && dir > 0) {
         changed = m.step(s->id, 1);
-        if (!changed && !s->choices.empty()) changed = m.set(s->id, s->choices.front().value);   // comes round
+        if (!changed) {   // comes round
+          const std::vector<Choice> all = m.choices(s->id);
+          if (!all.empty()) changed = m.set(s->id, all.front().value);
+        }
       } else if (s->kind == Kind::Toggle || dir != 0) {
         changed = m.step(s->id, dir == 0 ? 1 : dir);
       }
@@ -128,8 +147,12 @@ bool RowsPage::activate(Menu& menu, const Row& r, int dir) {
     case Row::Type::Action:
       if (r.run) {
         menu.log("action " + r.label);
-        r.run();
+        const auto run = r.run;   // a copy: it may close this page
+        run();
       }
+      return true;
+    case Row::Type::Capture:
+      menu.begin_capture(r.label, r.capture);
       return true;
     case Row::Type::Open:
       if (r.open) {
@@ -179,6 +202,16 @@ bool RowsPage::nav(Menu& menu, Nav n) {
         return activate(menu, r, s && s->kind == Kind::Choice ? 1 : 0);
       }
       return activate(menu, r, 1);
+    case Nav::Clear:
+      if (r.type == Row::Type::Capture && r.capture.clear) {
+        menu.log("cleared " + r.label);
+        const auto clear = r.capture.clear;
+        clear();
+      } else if (r.type == Row::Type::Setting) {
+        const Setting* s = menu.model().find(r.setting_id);
+        if (s && s->kind == Kind::KeyBind && menu.model().set(s->id, std::string())) menu.log("cleared " + s->id);
+      }
+      return true;
     default:
       return false;
   }
@@ -224,6 +257,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     ImGui::InvisibleButton("##row", ImVec2(w, row_h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hovered = ImGui::IsItemHovered();
     const bool click_l = ImGui::IsItemClicked(ImGuiMouseButton_Left), click_r = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+    if (click_l || click_r) menu.cancel_capture();   // a click while a row waits ends the wait first
     if (is_cursor && scroll_to_cursor_) {
       ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
       scroll_to_cursor_ = false;
@@ -258,13 +292,14 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
         }
         case Kind::Choice: {
           dl->AddRectFilled(va, vb, frame, fr);
+          const std::vector<Choice> all = m.choices(st->id);
           int at = 0;
-          for (int c = 0; c < (int)st->choices.size(); ++c)
-            if (st->choices[c].value == v) at = c;
+          for (int c = 0; c < (int)all.size(); ++c)
+            if (all[c].value == v) at = c;
           const float aw = ImGui::CalcTextSize("<").x + 10.0f * s;
           dl->AddText(ImVec2(va.x + 6.0f * s, a.y + (row_h - fs) * 0.5f), col(at > 0 ? t.text : t.dim, at > 0 ? 1.0f : 0.4f), "<");
           dl->AddText(ImVec2(vb.x - aw + 4.0f * s, a.y + (row_h - fs) * 0.5f),
-                      col(at + 1 < (int)st->choices.size() ? t.text : t.dim, at + 1 < (int)st->choices.size() ? 1.0f : 0.4f), ">");
+                      col(at + 1 < (int)all.size() ? t.text : t.dim, at + 1 < (int)all.size() ? 1.0f : 0.4f), ">");
           detail::text_in(dl, ImVec2(va.x + aw, a.y), ImVec2(vb.x - aw, b.y), txt, m.shown(st->id).c_str(), 0.5f);
           if (click_l || click_r) {
             const float mx = ImGui::GetIO().MousePos.x;
@@ -307,6 +342,16 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     } else if (r.type == Row::Type::Text) {
       const std::string v = r.value ? r.value() : std::string();
       detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), col(detail::tone_colour(t, r.tone)), v.c_str());
+    } else if (r.type == Row::Type::Capture) {   // looks like a key row
+      dl->AddRectFilled(va, vb, frame, fr);
+      const bool waiting = menu.capturing() && is_cursor;
+      std::string v = waiting ? r.capture.prompt : r.value ? r.value() : std::string();
+      if (v.empty()) v = "(none)";
+      detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), waiting ? col(t.marker) : txt, v.c_str());
+      if (click_l && enabled) {
+        put_cursor(i);
+        activate(menu, r, 1);
+      }
     } else if (r.type == Row::Type::Action || r.type == Row::Type::Open) {
       std::string v = r.value ? r.value() : std::string();
       if (r.type == Row::Type::Open && v.empty()) v = "Open";

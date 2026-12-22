@@ -85,6 +85,7 @@ struct Runner {
   int shot_no = 0;
   int fails = 0, checks = 0;
   long long mark = 0;
+  std::string mark_file;
   // what the script holds down now
   pmenu::Pad pad;
   std::vector<ImGuiKey> keys;
@@ -159,11 +160,15 @@ struct Runner {
     } else if (c == "close") {
       host->menu->close();
       frames(1);
+    } else if (c == "open-at") {   // open-at <entry label>
+      const bool found = host->menu->open_at(arg(1));
+      host->log.push_back(found ? "open-at: found" : "open-at: no such page");
+      frames(1);
     } else if (c == "nav") {
-      static const char* const names[] = {"up", "down", "left", "right", "a", "b", "lb", "rb"};
+      static const char* const names[] = {"up", "down", "left", "right", "a", "b", "lb", "rb", "x"};
       const int n = w.size() > 2 ? std::atoi(arg(2).c_str()) : 1;
       int which = -1;
-      for (int i = 0; i < 8; ++i)
+      for (int i = 0; i < 9; ++i)
         if (arg(1) == names[i]) which = i;
       if (which < 0) {
         check(false, "line " + std::to_string(line_no) + ": nav " + arg(1), "unknown");
@@ -223,6 +228,7 @@ struct Runner {
       shot(arg(1));
     } else if (c == "mark") {
       mark = host->ticks;
+      read_text(host->store->path(), mark_file);
     } else if (c == "expect") {
       const std::string what = "line " + std::to_string(line_no) + ": expect";
       std::string all;
@@ -248,6 +254,16 @@ struct Runner {
         read_text(host->store->path(), text);
         const bool found = pmenu::IniFile::get(text, arg(2), arg(3), v);
         check(arg(4) == "-" ? !found : (found && v == arg(4)), what + all, found ? v : "(missing)");
+      } else if (k == "shown") {
+        check(host->model.shown(arg(2)) == arg(3), what + all, host->model.shown(arg(2)));
+      } else if (k == "waiting") {
+        check(host->menu->capturing() == yes(2), what + all, host->menu->capturing() ? "yes" : "no");
+      } else if (k == "status") {
+        check(host->menu->status_text() == arg(2), what + all, host->menu->status_text());
+      } else if (k == "file-same") {
+        std::string text;
+        read_text(host->store->path(), text);
+        check(text == mark_file, what + all, "(the file changed)");
       } else if (k == "file-has") {
         std::string text;
         read_text(host->store->path(), text);

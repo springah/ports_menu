@@ -1,0 +1,82 @@
+# A row that waits for something the host detects (here any pad button but B), every way it can end.
+size 1280 800
+open
+nav right
+nav rb 2
+nav down 4
+expect focus "pane:Controls/Action button"
+expect shown action_button Automatic
+# A chooses the row; that press is not the answer, and the host starts looking only after it is let go
+hold a
+frames 5
+expect waiting yes
+expect log-count "device: looking" 0
+release a
+frames 2
+expect waiting yes
+expect log-count "device: looking" 1
+shot waiting_for_the_device
+# navigation is held: a keyboard arrow moves nothing
+key UpArrow
+expect waiting yes
+expect focus "pane:Controls/Action button"
+# the press is the answer and nothing else (Up does not move, also when it is held long)
+press up 60
+expect waiting no
+expect value action_button Up
+expect shown action_button "Pad button Up"
+expect focus "pane:Controls/Action button"
+expect log "detected Action button"
+# LB does not change the page, X does not clear
+nav a
+frames 2
+press lb
+expect value action_button LB
+expect focus "pane:Controls/Action button"
+nav a
+frames 2
+press x
+expect value action_button X
+shot device_detected
+# B and Esc cancel, and only that
+nav a
+frames 2
+press b
+expect waiting no
+expect value action_button X
+expect focus "pane:Controls/Action button"
+expect log-count "device: stopped looking" 1
+nav a
+frames 2
+key Escape
+expect waiting no
+expect open yes
+expect log-count "device: stopped looking" 2
+# nothing comes: the host gives up and the menu says so
+nav a
+wait 10.2
+expect waiting no
+expect value action_button X
+expect status "Nothing detected."
+expect log-count "device: stopped looking" 2
+# closed while it waits: cancelled
+nav a
+expect status ""
+frames 2
+key F4
+expect open no
+expect waiting no
+expect log-count "device: stopped looking" 3
+expect ini input action_button X
+# X on the row: automatic again; Undo covers it, as the value is kept in a setting
+open
+nav right
+expect focus "pane:Controls/Action button"
+press x
+expect value action_button auto
+nav down
+nav right
+nav a
+expect value action_button X
+close
+expect log-count "device: looking" 7

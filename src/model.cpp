@@ -30,8 +30,20 @@ bool parse_int(const std::string& t, int& out) {
   return true;
 }
 const std::string kEmpty;
+bool is_stored(const Setting& s) { return !s.key.empty(); }
 
 }  // namespace
+
+std::vector<std::string> split_keys(const std::string& value) {
+  std::vector<std::string> out;
+  for (size_t p = 0; p <= value.size();) {
+    const size_t q = std::min(value.find(',', p), value.size());
+    const std::string k = trim(value.substr(p, q - p));
+    if (!k.empty()) out.push_back(k);
+    p = q + 1;
+  }
+  return out;
+}
 
 bool parse_bool(const std::string& text, bool& out) {
   const std::string s = lower(trim(text));
@@ -53,7 +65,33 @@ Setting& Model::add(Setting s) {
   settings_.push_back(std::make_unique<Setting>(std::move(s)));
   Setting& added = *settings_.back();
   value_[added.id] = stored_[added.id] = session_[added.id] = started_[added.id] = v;
+  keep_if_unlisted(added, v);
   return added;
+}
+
+// A value the setting keeps beside its choices becomes one more choice, once.
+void Model::keep_if_unlisted(const Setting& s, const std::string& value) {
+  if (s.kind != Kind::Choice || !s.keep_unlisted || value.empty()) return;
+  for (const auto& c : choices(s.id))
+    if (c.value == value) return;
+  unlisted_[s.id].push_back({value, s.unlisted_label ? s.unlisted_label(value) : std::string()});
+}
+
+std::vector<Choice> Model::choices(const std::string& id) const {
+  const Setting* s = find(id);
+  if (!s) return {};
+  std::vector<Choice> all = s->choices;
+  const auto kept = unlisted_.find(id);
+  if (kept != unlisted_.end()) all.insert(all.end(), kept->second.begin(), kept->second.end());
+  return all;
+}
+
+bool Model::usable(const Setting& s, const std::string& in, std::string& out) const {
+  const auto kept = unlisted_.find(s.id);
+  if (kept != unlisted_.end())
+    for (const auto& c : kept->second)
+      if (c.value == in) { out = in; return true; }
+  return normalise(s, in, out);
 }
 
 const Setting* Model::find(const std::string& id) const {
@@ -79,7 +117,10 @@ bool Model::normalise(const Setting& s, const std::string& in, std::string& out)
       const std::string want = lower(trim(in));
       for (const auto& c : s.choices)
         if (lower(c.value) == want) { out = c.value; return true; }
-      return false;
+      const std::string typed = trim(in);
+      if (!s.keep_unlisted || typed.empty() || (s.accept_unlisted && !s.accept_unlisted(typed))) return false;
+      out = typed;
+      return true;
     }
     case Kind::Slider: {
       int v = 0;
@@ -100,11 +141,13 @@ bool Model::normalise(const Setting& s, const std::string& in, std::string& out)
 void Model::load(Store& store) {
   for (auto& s : settings_) {
     std::string raw, v;
-    if (!s->section.empty() && store.read(s->section, s->key, raw) && normalise(*s, raw, v)) {
+    if (is_stored(*s) && store.read(s->section, s->key, raw) && normalise(*s, raw, v)) {
       value_[s->id] = v;
+      keep_if_unlisted(*s, v);
     } else {
       value_[s->id] = s->fallback;
     }
+    // what was loaded counts as what the store has, also where the store's text differs: loading causes no write
     stored_[s->id] = session_[s->id] = started_[s->id] = value_[s->id];
   }
 }
@@ -125,11 +168,37 @@ bool Model::set(const std::string& id, const std::string& value) {
   Setting* s = find_mut(id);
   if (!s) return false;
   std::string v;
-  if (!normalise(*s, value, v)) return false;
+  if (!usable(*s, value, v)) return false;
   if (value_[id] == v) return false;
   value_[id] = v;
+  keep_if_unlisted(*s, v);
   if (s->when == When::Now && s->apply) s->apply(v);
   return true;
+}
+
+bool Model::reset(const std::string& id) {
+  const Setting* s = find(id);
+  return s && set(id, s->fallback);
+}
+int Model::reset_some(const std::vector<std::string>& ids) {
+  int n = 0;
+  for (const auto& id : ids) n += reset(id) ? 1 : 0;
+  return n;
+}
+int Model::reset_all() {
+  int n = 0;
+  for (auto& s : settings_) n += reset(s->id) ? 1 : 0;
+  return n;
+}
+
+const Setting* Model::key_user(const std::string& key, const std::string& except_id) const {
+  const std::string want = lower(trim(key));
+  for (auto& s : settings_) {
+    if (s->kind != Kind::KeyBind || s->id == except_id) continue;
+    for (const auto& k : split_keys(get(s->id)))
+      if (lower(k) == want) return s.get();
+  }
+  return nullptr;
 }
 
 bool Model::step(const std::string& id, int dir) {
@@ -139,12 +208,13 @@ bool Model::step(const std::string& id, int dir) {
   switch (s->kind) {
     case Kind::Toggle: return set(id, cur == "true" ? "false" : "true");
     case Kind::Choice: {
+      const std::vector<Choice> all = choices(id);
       int at = 0;
-      for (int i = 0; i < (int)s->choices.size(); ++i)
-        if (s->choices[i].value == cur) at = i;
+      for (int i = 0; i < (int)all.size(); ++i)
+        if (all[i].value == cur) at = i;
       const int to = at + (dir > 0 ? 1 : -1);
-      if (to < 0 || to >= (int)s->choices.size()) return false;
-      return set(id, s->choices[to].value);
+      if (to < 0 || to >= (int)all.size()) return false;
+      return set(id, all[to].value);
     }
     case Kind::Slider: return set(id, std::to_string(get_int(id) + (dir > 0 ? s->step : -s->step)));
     case Kind::KeyBind: return false;
@@ -159,7 +229,7 @@ std::string Model::shown(const std::string& id) const {
   switch (s->kind) {
     case Kind::Toggle: return v == "true" ? "On" : "Off";
     case Kind::Choice:
-      for (const auto& c : s->choices)
+      for (const auto& c : choices(id))
         if (c.value == v) return c.label.empty() ? c.value : c.label;
       return v;
     case Kind::Slider: return v + s->unit;
@@ -189,7 +259,7 @@ bool Model::save(Store& store, int* written, std::string* why) {
   std::vector<Change> changes;
   std::vector<std::string> ids;
   for (auto& s : settings_) {
-    if (s->section.empty() || value_[s->id] == stored_[s->id]) continue;
+    if (!is_stored(*s) || value_[s->id] == stored_[s->id]) continue;
     changes.push_back({s->section, s->key, value_[s->id]});
     ids.push_back(s->id);
   }
@@ -202,7 +272,7 @@ bool Model::save(Store& store, int* written, std::string* why) {
 
 bool Model::unsaved() const {
   for (auto& s : settings_)
-    if (!s->section.empty() && value_.at(s->id) != stored_.at(s->id)) return true;
+    if (is_stored(*s) && value_.at(s->id) != stored_.at(s->id)) return true;
   return false;
 }
 

@@ -20,6 +20,7 @@ struct Host {
   // one frame: input in, game tick, ImGui frame with the menu, draw data out
   void frame(const pmenu::RawInput& in, float dt, ImVec2 display, ImFont* const* fonts, int font_count);
   void draw_game_picture(ImVec2 display);
+  pmenu::Capture detect_pad_button();   // the capture row's stand-in "device": any pad button but B
 
   pmenu::Model model;
   std::unique_ptr<pmenu::IniFile> store;
@@ -35,6 +36,10 @@ struct Host {
   std::map<std::string, std::string> applied;   // the last value each apply function ran with
   std::vector<std::string> log;
   std::string update_state = "unchecked";
+  bool list_key_down = false;     // the second key (F7) opens the menu on Achievements
+  // the stand-in device: what is held this frame, what was held when the wait began, and when that was
+  std::vector<std::string> pad_held, pad_held_at_begin;
+  double detect_since = 0.0;
 };
 
 }  // namespace testhost

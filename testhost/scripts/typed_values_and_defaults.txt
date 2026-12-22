@@ -1,0 +1,92 @@
+# A value typed into the file that the list does not know, a key before any section, nothing written without a change,
+# and "Reset all settings", which asks first.
+size 1280 800
+mark
+open
+nav right
+nav down 3
+expect focus pane:Display/frame_rate
+expect value frame_rate 100
+expect shown frame_rate "100 (from the file)"
+shot typed_value
+# opened, looked at and closed: the file is not touched
+nav rb 5
+close
+expect file-same
+expect log-count "saved" 0
+# it stays in the list after stepping away: 100 is after the last choice, round from there to the first and back
+open
+nav right
+expect focus pane:Debug/log_level
+nav rb
+nav left
+expect value frame_rate display
+nav right
+expect value frame_rate 100
+nav right
+expect value frame_rate 100
+nav a
+expect value frame_rate 30
+nav right 3
+expect value frame_rate display
+close
+expect ini display frame_rate display
+open
+nav right
+nav right
+expect value frame_rate 100
+expect applied frame_rate 100
+close
+expect file-same
+# the key at the top of the file
+expect value skip_opening true
+open
+nav lb
+nav right
+nav down 4
+expect focus pane:Debug/skip_opening
+nav a
+shot debug_page
+close
+expect file-has "skip_opening = false    ; a key before any section"
+expect ini "" skip_opening false
+# reset all: the cursor is on the way back, which changes nothing
+open
+nav right
+nav down
+nav a
+expect focus "pane:Reset all settings/Keep my settings"
+shot reset_asks_first
+nav a
+expect focus "pane:Debug/Reset all settings"
+expect value frame_rate 100
+# the reset itself; the page closes from its own row
+nav a
+nav down
+nav a
+expect focus "pane:Debug/Reset all settings"
+expect status "All settings are back to their defaults."
+expect value frame_rate 60
+expect applied frame_rate 60
+expect value window_size 1280x720
+expect value key_up UpArrow
+# Undo puts back what the menu opened with
+nav down
+nav right
+nav a
+expect value frame_rate 100
+expect value window_size 1280x800
+expect value key_up "UpArrow, I"
+close
+expect ini display frame_rate 100
+expect ini keys key_up "UpArrow, I"
+# reset again and close: written
+open
+nav right
+nav a
+nav down
+nav a
+close
+expect ini display frame_rate 60
+expect ini display window_size 1280x720
+expect file-has "keep_me = 42"

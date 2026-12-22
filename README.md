@@ -13,7 +13,9 @@ Licence: not chosen yet. Until the owner picks one, no licence is granted.
 
 - Settings apply at once. A setting that a game truly cannot change while it runs is declared `When::NextStart`
   and its row says so. Changes are written when the menu closes; "Undo changes" puts back the values from when it
-  opened. `SaveRule::SaveButton` gives an explicit Save button instead.
+  opened. `SaveRule::SaveButton` gives an explicit Save button instead. Loading never writes: a value stays in the
+  file as it was typed until the player changes it.
+- The menu opens in the left list, on the page the player was last on. `Menu::open_at` is the one exception.
 - The game gets no input while the menu is open (see below). It does not have to pause: normally it runs on behind
   the menu. Notices never take input and never pause.
 - It never creates, updates or uploads a texture. Text uses the host's font, pushed at that font's baked size.
@@ -49,6 +51,23 @@ presenting (the last game picture, with the menu over it), keeps the overlay and
 pumping window events, and stops the game's own time and all input to the game. The full contract is at the top of
 `include/ports_menu/ports_menu.h`.
 
+More that a host can use:
+
+- **A second key.** `menu.toggle_at("Achievements")` opens the menu straight onto that entry, the cursor in its rows,
+  and closes it again; `open_at` only opens. A plain open afterwards is where the player was before, unless the
+  player went to another entry during the visit. `Hooks::closed` is called once each time the menu has closed.
+- **Key rows** (`Kind::KeyBind`). A value may hold several keys, "UpArrow, W"; a press replaces them all. A key that
+  another key setting uses is refused and the status line says which one has it. The menu's own shortcut is never
+  taken. Pad X or Delete clears the row. Names are ImGui's; a host with other names translates them in its store.
+- **Capture rows** (`Row::capturing`). A row that waits for something only the host can detect, such as an axis or a
+  button of a wheel: the host gives functions to begin, to poll each frame and to cancel, and keeps the value itself.
+- **Keys before any section.** A `Setting` with an empty `section` lives at the top of the ini file. One with an
+  empty `key` is not stored at all.
+- **Typed values.** `Setting::keep_unlisted` keeps a value that is not among the choices as one more choice at the
+  end, if the host's `accept_unlisted` (optional) agrees.
+- **Defaults.** `Model::reset`, `reset_some` and `reset_all` put settings back to their fallback; "Undo changes"
+  still undoes that.
+
 ## Building
 
 The library compiles against the host's Dear ImGui 1.92.x (`PMENU_IMGUI_DIR`). Nothing of ImGui or SDL is kept here.
@@ -71,8 +90,13 @@ Linux:
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
 needs no GPU and sends nothing to any window. `ctest` in the build folder runs the unit tests and every script.
-Script commands: `size`, `open`, `close`, `nav <up|down|left|right|a|b|lb|rb> [n]`, `press <pad buttons>`,
-`hold` / `release`, `key <ImGui key name>`, `frames`, `wait`, `notice`, `icons on|off`, `rule`, `legacy-key`,
-`pause-hook on|off` (builds the menu again with or without the pause hook; the default is off, the stand-in game
-running on behind the menu), `mark`, `shot <name>`, and `expect` (open, paused, owns, quit, value, applied, focus, ticks-same, ticks-moved,
-game-input, ini, file-has, log, log-count).
+Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|right|a|b|lb|rb|x> [n]`,
+`press <pad buttons> [frames]`, `hold` / `release`, `key <ImGui key name> [frames]`, `frames`, `wait`, `notice`,
+`icons on|off`, `rule`, `legacy-key`, `pause-hook on|off` (builds the menu again with or without the pause hook; the
+default is off, the stand-in game running on behind the menu), `mark` (remembers the tick and the settings file),
+`shot <name>`, and `expect` (open, paused, owns, quit, value, shown, applied, focus, waiting, status, ticks-same,
+ticks-moved, game-input, ini, file-has, file-same, log, log-count).
+
+In the test host F7 is the second key (Achievements). Controls has a capture row, whose stand-in device is any pad
+button but B, and the "Keyboard keys" page; Display has a frame rate typed into `testhost/sample.ini`; Debug has the
+key from the top of that file and "Reset all settings". Each start begins from `sample.ini` again.
