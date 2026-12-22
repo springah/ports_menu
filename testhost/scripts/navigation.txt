@@ -1,0 +1,66 @@
+# Pad-style navigation only: the list, the rows, LB / RB, sub pages, the buttons.
+size 1280 800
+open
+expect focus pane:Display/window_size
+nav down
+expect focus pane:Display/fullscreen
+nav b
+expect focus list:Display
+nav down
+expect focus list:Sound
+nav a
+expect focus pane:Sound/volume
+nav rb
+expect focus pane:Controls/keyboard_pad
+nav rb
+expect focus "pane:Achievements/Stand-in award 1"
+nav rb
+expect focus "pane:Updates/Look now"
+nav rb
+expect focus pane:Debug/log_level
+nav rb
+# past the last page: round to the first (the Quit action is skipped); each page keeps its cursor
+expect focus pane:Display/fullscreen
+nav lb
+expect focus pane:Debug/log_level
+nav lb 4
+expect focus pane:Sound/volume
+# down past the last row goes to the buttons; up comes back to the last row
+nav down 2
+expect focus pane:Sound/mute
+nav down
+expect focus buttons:Close
+nav up
+expect focus pane:Sound/mute
+# Left on a row with nothing to step goes to the list (a toggle steps, so use B)
+nav b
+expect focus list:Sound
+nav up
+nav down 2
+expect focus list:Controls
+nav right
+nav down 3
+expect focus "pane:Controls/Keyboard keys"
+nav a
+expect focus "pane:Keyboard keys/key_a"
+nav down 15
+expect focus "pane:Keyboard keys/key_r3"
+nav down
+expect focus buttons:Close
+nav up
+expect focus "pane:Keyboard keys/key_r3"
+nav b
+expect focus "pane:Controls/Keyboard keys"
+nav b
+expect focus list:Controls
+# the list's own bottom goes to the buttons, B from the buttons to the list
+nav down 4
+expect focus list:Quit
+nav down
+expect focus buttons:Close
+nav b
+expect focus list:Quit
+# B on the list closes the menu
+nav b
+expect open no
+expect log-count "game paused" 0

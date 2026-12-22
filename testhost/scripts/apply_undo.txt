@@ -1,0 +1,79 @@
+# Every row type; changes apply at once; Undo puts back what the menu opened with; the ini is written on close,
+# keeping its comments; a "next start" setting is not applied live.
+size 1280 800
+open
+# choice: right, right, left
+nav right
+nav right
+nav left
+expect value window_size 1600x900
+expect applied window_size 1600x900
+# toggle
+nav down
+nav a
+expect value fullscreen true
+expect applied fullscreen true
+# slider: brightness down two steps, visible behind the menu at once
+nav down 3
+nav left 2
+expect value brightness 90
+expect applied brightness 90
+shot brightness_90_behind_menu
+# next start: changed but not applied
+nav down
+nav right
+expect value renderer d3d12
+expect applied renderer ""
+shot next_start_row
+# action row
+nav down
+nav a
+expect value fullscreen false
+# undo from the buttons
+nav down
+nav right
+expect focus "buttons:Undo changes"
+nav a
+expect value window_size 1280x800
+expect applied window_size 1280x800
+expect value brightness 100
+expect applied brightness 100
+expect value renderer vulkan
+expect log "undo: 3 setting(s) put back"
+# a change, then close: written, comments kept, the section the menu does not know kept
+nav up
+nav up 6
+expect focus pane:Display/window_size
+nav right
+nav down 4
+nav right
+close
+expect ini display window_size 1600x900
+expect ini display brightness 105
+expect file-has "# Settings of the test host (made-up). Lines like this one must survive every save."
+expect file-has "window_size = 1600x900    ; the window at start"
+expect file-has "# renderer is read once, at start"
+expect file-has "keep_me = 42"
+expect ini display renderer vulkan
+# a key the file did not have goes at the end of its section
+open
+nav rb
+nav down
+nav right 4
+close
+expect ini sound music_volume 100
+# the explicit Save button rule: close keeps the change for this run but does not write it
+rule savebutton
+open
+nav up
+nav left
+expect value volume 75
+shot save_button_rule
+close
+expect ini sound volume 80
+open
+nav down 3
+expect focus buttons:Save
+nav a
+expect ini sound volume 75
+close

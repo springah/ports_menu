@@ -1,0 +1,106 @@
+# The usual host gives no pause hook: the game keeps running behind the open menu, but the shortcut, the keys used
+# inside the menu and the keys that close it never reach the game; notices take no input; Start+Back held 3 s quits.
+# At the end the same host with the optional pause hook on: the game stands still while the menu is open and goes on
+# from the same tick.
+size 1280 800
+frames 10
+mark
+frames 10
+expect ticks-moved
+# F4 opens; the game runs on behind the menu
+key F4
+expect open yes
+expect paused no
+mark
+frames 60
+expect ticks-moved
+shot menu_over_running_game
+expect game-input 0
+# keys and buttons used inside the menu are the menu's
+key DownArrow
+press down
+expect game-input 0
+# Esc backs out to the list, a second Esc closes; neither reaches the game
+key Escape
+expect open yes
+key Escape
+expect open no
+expect paused no
+expect game-input 0
+mark
+frames 5
+expect ticks-moved
+# held keys after closing are the menu's until let go
+hold a
+expect game-input 1
+release a
+# Start+Back opens and closes, one toggle per press
+press start+back
+expect open yes
+expect log-count "shortcut: Start+Back" 1
+press start+back
+expect open no
+expect game-input 1
+# L3+R3 does the same
+press l3+r3
+expect open yes
+press l3+r3
+expect open no
+expect game-input 1
+# both chords at once: one toggle only
+hold start+back+l3+r3
+expect open yes
+frames 10
+expect open yes
+release start+back+l3+r3
+expect open yes
+expect log-count "shortcut: L3+R3" 2
+press start+back
+expect open no
+# a notice takes no input and does not stop the game
+mark
+notice "Award unlocked" "Stand-in award 7" icon
+expect paused no
+expect ticks-moved
+expect owns no
+shot notice_game_running
+# a former key (one release only) also works
+legacy-key F2
+key F2
+expect open yes
+key F2
+expect open no
+# Start+Back held three seconds: the menu opens at once, then the game is asked to quit
+hold start+back
+wait 3.2
+expect quit yes
+release start+back
+expect game-input 1
+close
+expect log-count "game paused" 0
+# the same host with the optional pause hook: paused while open, the ticks stand still, resumed after closing
+pause-hook on
+key F4
+expect open yes
+expect paused yes
+expect log-count "game paused" 1
+mark
+frames 60
+expect ticks-same
+shot menu_over_paused_game
+nav down
+expect paused yes
+expect log-count "game paused" 1
+key Escape
+key Escape
+expect open no
+expect paused no
+expect log-count "game resumed" 1
+expect game-input 1
+mark
+frames 5
+expect ticks-moved
+# a notice does not pause
+notice "Award unlocked" "Stand-in award 8"
+expect paused no
+expect log-count "game paused" 1

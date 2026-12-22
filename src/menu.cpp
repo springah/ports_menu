@@ -1,0 +1,699 @@
+// Menu: the left list, the pane, the buttons, notices, the shortcut and the menu's own navigation.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "draw_util.h"
+
+namespace pmenu {
+
+using detail::col;
+
+float layout_scale(float display_height) { return std::clamp(display_height / 720.0f, 1.0f, 3.0f); }
+
+ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme) {
+  const float want = theme.text_px * layout_scale(display_height);
+  ImFont* best = nullptr;
+  ImFont* smallest = nullptr;
+  for (int i = 0; i < count; ++i) {
+    ImFont* f = fonts[i];
+    if (!f) continue;
+    if (!smallest || f->LegacySize < smallest->LegacySize) smallest = f;
+    if (f->LegacySize <= want + 0.5f && (!best || f->LegacySize > best->LegacySize)) best = f;
+  }
+  return best ? best : smallest;
+}
+
+Menu::Menu(Model& model, Store* store, Hooks hooks, Theme theme)
+    : model_(model), store_(store), hooks_(std::move(hooks)), theme_(theme) {}
+
+Menu::~Menu() {
+  if (paused_ && hooks_.set_paused) hooks_.set_paused(false);
+}
+
+void Menu::log(const std::string& line) const {
+  if (hooks_.log) hooks_.log(line);
+}
+
+void Menu::add_category(std::string label, std::function<std::vector<Row>()> rows) {
+  Entry e;
+  e.type = Entry::Type::Page;
+  e.label = label;
+  e.page = std::make_unique<RowsPage>(std::move(label), std::move(rows));
+  entries_.push_back(std::move(e));
+}
+void Menu::add_page(std::string label, std::unique_ptr<Page> page, std::function<std::string()> badge) {
+  Entry e;
+  e.type = Entry::Type::Page;
+  e.label = std::move(label);
+  e.page = std::move(page);
+  e.badge = std::move(badge);
+  entries_.push_back(std::move(e));
+}
+void Menu::add_action(std::string label, std::function<void()> run, std::string confirm_text) {
+  Entry e;
+  e.type = Entry::Type::Action;
+  e.label = std::move(label);
+  e.run = std::move(run);
+  e.confirm = std::move(confirm_text);
+  entries_.push_back(std::move(e));
+}
+
+Page* Menu::current_page() const {
+  if (entry_ < 0 || entry_ >= (int)entries_.size()) return nullptr;
+  const Entry& e = entries_[entry_];
+  if (!e.stack.empty()) return e.stack.back().get();
+  return e.page.get();
+}
+std::string Menu::entry_label() const {
+  return entry_ >= 0 && entry_ < (int)entries_.size() ? entries_[entry_].label : std::string();
+}
+
+std::string Menu::focus_description() const {
+  switch (zone_) {
+    case Zone::List: return "list:" + entry_label();
+    case Zone::Pane: {
+      Page* p = current_page();
+      return "pane:" + (p ? p->describe() : std::string());
+    }
+    case Zone::Buttons: {
+      auto b = const_cast<Menu*>(this)->buttons();
+      return "buttons:" + (button_ < (int)b.size() ? b[button_].label : std::string());
+    }
+  }
+  return std::string();
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// opening and closing; the optional pause hook
+// ------------------------------------------------------------------------------------------------------------------
+void Menu::open() {
+  if (open_) return;
+  model_.begin_session();
+  open_ = true;
+  opened_this_frame_ = true;
+  confirm_entry_ = -1;
+  capture_id_.clear();
+  if (entry_ < 0 || entry_ >= (int)entries_.size() || entries_[entry_].type != Entry::Type::Page) {
+    entry_ = 0;
+    while (entry_ < (int)entries_.size() && entries_[entry_].type != Entry::Type::Page) ++entry_;
+  }
+  if (!paused_ && hooks_.set_paused) {
+    paused_ = true;
+    hooks_.set_paused(true);
+  }
+  log("open");
+  if (Page* p = current_page()) {
+    p->on_show(*this);
+    zone_ = p->can_take_cursor(*this) ? Zone::Pane : Zone::List;
+    if (zone_ == Zone::Pane) p->enter(*this, false);
+  } else {
+    zone_ = Zone::List;
+  }
+}
+
+void Menu::close() {
+  if (!open_) return;
+  capture_id_.clear();
+  confirm_entry_ = -1;
+  if (save_rule == SaveRule::OnClose && store_ && model_.unsaved()) {
+    int n = 0;
+    std::string why;
+    if (model_.save(*store_, &n, &why)) {
+      log("saved " + std::to_string(n) + " setting(s)");
+    } else {
+      log("save failed: " + why);
+      notice("Settings not saved", why);
+    }
+  }
+  open_ = false;
+  latch_ = true;
+  for (auto& e : entries_) e.stack.clear();
+  if (paused_) {
+    paused_ = false;
+    hooks_.set_paused(false);
+  }
+  log("closed");
+}
+
+bool Menu::owns_input() const { return open_ || latch_ || opened_this_frame_; }
+
+void Menu::notice(std::string title, std::string body, Icon icon, float seconds) {
+  NoticeItem n;
+  n.title = std::move(title);
+  n.body = std::move(body);
+  n.icon = icon;
+  n.seconds = seconds > 0.0f ? seconds : theme_.notice_seconds;
+  log("notice: " + n.title);
+  notices_.push_back(std::move(n));
+}
+
+void Menu::status(std::string text, bool error) {
+  status_ = std::move(text);
+  status_error_ = error;
+  status_until_ = now_ + (error ? 12.0 : 4.0);
+}
+
+void Menu::push(std::unique_ptr<Page> page) {
+  if (!page || entry_ < 0 || entry_ >= (int)entries_.size()) return;
+  Entry& e = entries_[entry_];
+  e.stack.push_back(std::move(page));
+  Page* p = e.stack.back().get();
+  p->on_show(*this);
+  if (p->can_take_cursor(*this)) {
+    zone_ = Zone::Pane;
+    p->enter(*this, false);
+  }
+}
+
+void Menu::pop() {
+  if (entry_ < 0 || entry_ >= (int)entries_.size()) return;
+  Entry& e = entries_[entry_];
+  if (e.stack.empty()) return;
+  e.stack.pop_back();
+  log("page closed");
+  if (Page* p = current_page()) {
+    p->on_show(*this);
+    if (zone_ == Zone::Pane) p->enter(*this, false);
+  }
+}
+
+void Menu::select_entry(int i, bool keep_zone) {
+  if (i < 0 || i >= (int)entries_.size()) return;
+  if (i != entry_) {
+    if (entry_ >= 0 && entry_ < (int)entries_.size()) entries_[entry_].stack.clear();
+    entry_ = i;
+    confirm_entry_ = -1;
+    if (Page* p = current_page()) p->on_show(*this);
+  }
+  if (!keep_zone) return;
+  if (zone_ == Zone::Pane) {
+    Page* p = current_page();
+    if (p && p->can_take_cursor(*this)) p->enter(*this, false);
+    else zone_ = Zone::List;
+  }
+}
+
+void Menu::enter_pane(bool from_below) {
+  Page* p = current_page();
+  if (!p || !p->can_take_cursor(*this)) return;
+  zone_ = Zone::Pane;
+  p->enter(*this, from_below);
+}
+
+void Menu::leave_pane(Nav why) {
+  if (why == Nav::Down) {
+    zone_ = Zone::Buttons;
+    button_ = 0;
+  } else {
+    zone_ = Zone::List;
+  }
+}
+
+std::vector<Menu::Button> Menu::buttons() {
+  std::vector<Button> b;
+  const bool changed = model_.session_changed();
+  if (save_rule == SaveRule::SaveButton) {
+    b.push_back({"Save", [this] {
+                   int n = 0;
+                   std::string why;
+                   if (!store_) return;
+                   if (model_.save(*store_, &n, &why)) status(n ? "Saved." : "Nothing to save.", false);
+                   else status(why, true);
+                 },
+                 store_ && model_.unsaved()});
+  }
+  b.push_back({"Close", [this] { close(); }, true});
+  b.push_back({"Undo changes", [this] {
+                 const int n = model_.undo();
+                 log("undo: " + std::to_string(n) + " setting(s) put back");
+                 status(n ? "Changes undone." : "Nothing to undo.", false);
+               },
+               changed});
+  return b;
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// navigation
+// ------------------------------------------------------------------------------------------------------------------
+void Menu::begin_capture(const std::string& setting_id) {
+  capture_id_ = setting_id;
+  capture_armed_ = false;   // the key that started it must be let go first
+  log("waiting for a key for " + setting_id);
+}
+
+void Menu::finish_capture(const std::string& key_name) {
+  const std::string id = capture_id_;
+  capture_id_.clear();
+  if (key_name.empty()) {
+    log("key capture cancelled");
+    return;
+  }
+  if (model_.set(id, key_name)) log("set " + id + " = " + key_name);
+}
+
+void Menu::nav(Nav n) {
+  if (!open_) return;
+  if (capturing_key()) {
+    if (n == Nav::Back) finish_capture(std::string());
+    return;
+  }
+  // LB / RB: the previous / next page entry of the list, from anywhere
+  if (n == Nav::PrevEntry || n == Nav::NextEntry) {
+    const int count = (int)entries_.size();
+    const int d = n == Nav::PrevEntry ? -1 : 1;
+    int i = entry_;
+    for (int k = 0; k < count; ++k) {
+      i = (i + d + count) % count;
+      if (entries_[i].type == Entry::Type::Page) break;
+    }
+    if (zone_ == Zone::Buttons) zone_ = Zone::Pane;
+    select_entry(i, true);
+    return;
+  }
+  switch (zone_) {
+    case Zone::List: {
+      Entry* e = entry_ >= 0 && entry_ < (int)entries_.size() ? &entries_[entry_] : nullptr;
+      switch (n) {
+        case Nav::Up:
+          if (entry_ > 0) select_entry(entry_ - 1, false);
+          break;
+        case Nav::Down:
+          if (entry_ + 1 < (int)entries_.size()) select_entry(entry_ + 1, false);
+          else { zone_ = Zone::Buttons; button_ = 0; }
+          break;
+        case Nav::Right:
+        case Nav::Accept:
+          if (!e) break;
+          if (e->type == Entry::Type::Page) {
+            enter_pane(false);
+          } else if (n == Nav::Accept) {
+            if (!e->confirm.empty() && confirm_entry_ != entry_) {
+              confirm_entry_ = entry_;
+            } else {
+              confirm_entry_ = -1;
+              log("action " + e->label);
+              if (e->run) e->run();
+            }
+          }
+          break;
+        case Nav::Back:
+          if (confirm_entry_ >= 0) confirm_entry_ = -1;
+          else close();
+          break;
+        default: break;
+      }
+      break;
+    }
+    case Zone::Pane: {
+      Page* p = current_page();
+      if (p && p->nav(*this, n)) break;
+      if (n == Nav::Back) {
+        if (entry_ >= 0 && !entries_[entry_].stack.empty()) pop();
+        else zone_ = Zone::List;
+      } else if (n == Nav::Left) {
+        zone_ = Zone::List;
+      } else if (n == Nav::Down) {
+        leave_pane(Nav::Down);
+      }
+      break;
+    }
+    case Zone::Buttons: {
+      auto b = buttons();
+      const int count = (int)b.size();
+      switch (n) {
+        case Nav::Left:
+          for (int i = button_ - 1; i >= 0; --i)
+            if (b[i].enabled) { button_ = i; break; }
+          break;
+        case Nav::Right:
+          for (int i = button_ + 1; i < count; ++i)
+            if (b[i].enabled) { button_ = i; break; }
+          break;
+        case Nav::Accept:
+          if (button_ < count && b[button_].enabled) {
+            log("button " + b[button_].label);
+            b[button_].run();
+          }
+          break;
+        case Nav::Up: {
+          Page* p = current_page();
+          if (p && p->can_take_cursor(*this)) enter_pane(true);
+          else zone_ = Zone::List;
+          break;
+        }
+        case Nav::Back:
+          zone_ = Zone::List;
+          break;
+        default: break;
+      }
+      break;
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// input: the shortcut, the release latch, navigation events with repeat, key capture
+// ------------------------------------------------------------------------------------------------------------------
+namespace {
+bool key(const RawInput& in, ImGuiKey k) { return k != ImGuiKey_None && in.key_down && in.key_down(k); }
+bool any_keyboard_key(const RawInput& in) {
+  if (!in.key_down) return false;
+  for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_GamepadStart; ++k)
+    if (in.key_down((ImGuiKey)k)) return true;
+  return false;
+}
+bool any_pad_button(const Pad& p) {
+  return p.up || p.down || p.left || p.right || p.a || p.b || p.x || p.y || p.lb || p.rb || p.start || p.back || p.l3 ||
+         p.r3 || std::fabs(p.stick_x) > 0.5f || std::fabs(p.stick_y) > 0.5f;
+}
+}  // namespace
+
+void Menu::make_navs(const RawInput& in, float dt) {
+  bool held[8] = {};
+  for (const Pad& p : in.pads) {
+    if (!p.connected) continue;
+    held[(int)Nav::Up] |= p.up || p.stick_y < -0.5f;
+    held[(int)Nav::Down] |= p.down || p.stick_y > 0.5f;
+    held[(int)Nav::Left] |= p.left || p.stick_x < -0.5f;
+    held[(int)Nav::Right] |= p.right || p.stick_x > 0.5f;
+    held[(int)Nav::Accept] |= p.a;
+    held[(int)Nav::Back] |= p.b;
+    held[(int)Nav::PrevEntry] |= p.lb;
+    held[(int)Nav::NextEntry] |= p.rb;
+  }
+  held[(int)Nav::Up] |= key(in, ImGuiKey_UpArrow);
+  held[(int)Nav::Down] |= key(in, ImGuiKey_DownArrow);
+  held[(int)Nav::Left] |= key(in, ImGuiKey_LeftArrow);
+  held[(int)Nav::Right] |= key(in, ImGuiKey_RightArrow);
+  held[(int)Nav::Accept] |= key(in, ImGuiKey_Enter) || key(in, ImGuiKey_KeypadEnter) || key(in, ImGuiKey_Space);
+  held[(int)Nav::Back] |= key(in, ImGuiKey_Escape) || key(in, ImGuiKey_Backspace);
+  held[(int)Nav::PrevEntry] |= key(in, ImGuiKey_PageUp);
+  held[(int)Nav::NextEntry] |= key(in, ImGuiKey_PageDown) || key(in, ImGuiKey_Tab);
+
+  const bool emit = open_ && !opened_this_frame_ && !suppress_navs_;
+  for (int i = 0; i < 8; ++i) {
+    const bool was = was_down_[i];
+    was_down_[i] = held[i];
+    if (!held[i]) {
+      repeat_[i] = 0.0f;
+      continue;
+    }
+    bool fire = !was;
+    if (was && i <= (int)Nav::Right) {   // the four directions repeat while held
+      const float before = repeat_[i];
+      repeat_[i] += dt;
+      const float first = 0.4f, every = 0.09f;
+      if (repeat_[i] >= first && (before < first || std::floor((repeat_[i] - first) / every) != std::floor((before - first) / every)))
+        fire = true;
+    }
+    if (fire && emit && !capturing_key()) nav((Nav)i);
+  }
+}
+
+bool Menu::update_input(const RawInput& in, float dt) {
+  opened_this_frame_ = false;
+  const Shortcut& sc = shortcut();
+  bool toggled = false;
+
+  // the key (and a former key, for one release)
+  const bool k = key(in, sc.key), lk = key(in, sc.legacy_key);
+  if ((k && !key_was_down_) || (lk && !legacy_was_down_)) {
+    if (capturing_key()) capture_id_.clear();
+    log(std::string("shortcut: ") + ImGui::GetKeyName(k ? sc.key : sc.legacy_key));
+    toggle();
+    toggled = true;
+  }
+  key_was_down_ = k;
+  legacy_was_down_ = lk;
+
+  // the pad chords: one toggle per press of either; no new toggle until all four buttons are up
+  bool sb = false, sk = false, any_chord_button = false;
+  for (const Pad& p : in.pads) {
+    if (!p.connected) continue;
+    sb |= sc.start_back && p.start && p.back;
+    sk |= sc.stick_clicks && p.l3 && p.r3;
+    any_chord_button |= p.start || p.back || p.l3 || p.r3;
+  }
+  if ((sb || sk) && chord_armed_ && !toggled) {
+    chord_armed_ = false;
+    chord_held_ = 0.0f;
+    quit_sent_ = false;
+    log(std::string("shortcut: ") + (sb ? "Start+Back" : "L3+R3"));
+    toggle();
+    toggled = true;
+  }
+  if (!any_chord_button) chord_armed_ = true;
+  if (sb && !chord_armed_) {
+    chord_held_ += dt;
+    if (sc.start_back_quit_hold > 0.0f && chord_held_ >= sc.start_back_quit_hold && !quit_sent_) {
+      quit_sent_ = true;
+      log("shortcut: Start+Back held: quit");
+      if (hooks_.quit) hooks_.quit();
+    }
+  } else {
+    chord_held_ = 0.0f;
+  }
+  if (toggled && open_) opened_this_frame_ = true;
+
+  // key capture for a key-binding row: the first key pressed after every key was let go
+  suppress_navs_ = capturing_key();
+  if (capturing_key()) {
+    bool pad_b = false;
+    for (const Pad& p : in.pads) pad_b |= p.connected && p.b;
+    if (!capture_armed_) {
+      if (!any_keyboard_key(in) && !pad_b) capture_armed_ = true;
+    } else if (key(in, ImGuiKey_Escape) || pad_b) {
+      finish_capture(std::string());
+    } else if (in.key_down) {
+      for (int kk = ImGuiKey_NamedKey_BEGIN; kk < ImGuiKey_GamepadStart; ++kk) {
+        const ImGuiKey key_id = (ImGuiKey)kk;
+        if (key_id == sc.key || key_id == sc.legacy_key) continue;
+        if (in.key_down(key_id)) {
+          finish_capture(ImGui::GetKeyName(key_id));
+          break;
+        }
+      }
+    }
+  }
+
+  make_navs(in, dt);
+
+  // after closing, the game gets nothing until every key and button that was down is up
+  bool anything = in.mouse_down || any_keyboard_key(in);
+  for (const Pad& p : in.pads) anything |= p.connected && any_pad_button(p);
+  if (latch_ && !open_ && !anything) latch_ = false;
+  return owns_input();
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// drawing
+// ------------------------------------------------------------------------------------------------------------------
+void Menu::draw(const Frame& f) {
+  now_ = f.time;
+  scale_ = layout_scale(f.display.y);
+  if (!status_.empty() && now_ >= status_until_) status_.clear();
+  const bool pushed = f.font != nullptr;
+  if (pushed) ImGui::PushFont(f.font, f.font->LegacySize);
+  if (open_) draw_menu(f);
+  draw_notices(f);
+  if (pushed) ImGui::PopFont();
+}
+
+void Menu::draw_menu(const Frame& f) {
+  const Theme& t = theme_;
+  const float s = scale_;
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.window_rounding * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, t.frame_rounding * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, t.frame_rounding * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, t.border);
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, t.border);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.window_padding.x * s, t.window_padding.y * s));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(t.item_spacing.x * s, t.item_spacing.y * s));
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f * s, 3.0f * s));
+  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10.0f * s);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, t.window_bg);
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+  ImGui::PushStyleColor(ImGuiCol_TitleBg, t.title_bg);
+  ImGui::PushStyleColor(ImGuiCol_TitleBgActive, t.title_bg);
+  ImGui::PushStyleColor(ImGuiCol_Border, t.border_col);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+  ImGui::PushStyleColor(ImGuiCol_Button, t.frame_bg);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, t.frame_hot);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.accent);
+  constexpr int kColours = 9, kVars = 9;
+
+  const float margin = t.margin * s;
+  const float w = std::min(t.width * s, f.display.x - 2.0f * margin);
+  const float h = std::min(t.max_height * s, f.display.y - 2.0f * margin);
+  ImGui::SetNextWindowPos(ImVec2(f.display.x * 0.5f, f.display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
+  ImGui::Begin("Settings###ports_menu", nullptr,
+               ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                   ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float line = ImGui::GetTextLineHeightWithSpacing();
+  const float footer = ImGui::GetFrameHeightWithSpacing() + line + t.item_spacing.y * s * 2.0f;
+  const float row_h = t.row_height * s;
+
+  // the left list
+  ImGui::BeginChild("##entries", ImVec2(t.list_width * s, -footer), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
+  {
+    ImDrawList* ldl = ImGui::GetWindowDrawList();
+    bool actions_started = false;
+    for (int i = 0; i < (int)entries_.size(); ++i) {
+      Entry& e = entries_[i];
+      if (e.type == Entry::Type::Action && !actions_started) {
+        actions_started = true;
+        ImGui::Dummy(ImVec2(0.0f, 2.0f * s));
+        ImGui::Separator();
+        ImGui::Dummy(ImVec2(0.0f, 2.0f * s));
+      }
+      ImGui::PushID(i);
+      const ImVec2 a = ImGui::GetCursorScreenPos();
+      const float ew = ImGui::GetContentRegionAvail().x;
+      const ImVec2 b(a.x + ew, a.y + row_h);
+      ImGui::InvisibleButton("##entry", ImVec2(ew, row_h));
+      if (ImGui::IsItemClicked()) {
+        if (e.type == Entry::Type::Page) {
+          select_entry(i, false);
+          zone_ = Zone::List;
+        } else {
+          entry_ = i;
+          zone_ = Zone::List;
+          nav(Nav::Accept);
+        }
+      }
+      const bool sel = i == entry_;
+      if (sel) ldl->AddRectFilled(a, b, col(t.selected_bg), t.frame_rounding * s);
+      else if (ImGui::IsItemHovered()) ldl->AddRectFilled(a, b, col(t.selected_bg, 0.5f), t.frame_rounding * s);
+      if (sel && zone_ == Zone::List) detail::cursor_outline(ldl, a, b, t, s);
+      const bool confirming = confirm_entry_ == i;
+      std::string label = confirming ? e.confirm : e.label;
+      const std::string badge = e.badge ? e.badge() : std::string();
+      const float bw = badge.empty() ? 0.0f : ImGui::CalcTextSize(badge.c_str()).x + 8.0f * s;
+      detail::text_in(ldl, ImVec2(a.x + 8.0f * s, a.y), ImVec2(b.x - bw - 4.0f * s, b.y), col(confirming ? t.marker : t.text), label.c_str());
+      if (bw > 0.0f) ldl->AddText(ImVec2(b.x - bw, a.y + (row_h - ImGui::GetFontSize()) * 0.5f), col(t.marker), badge.c_str());
+      ImGui::PopID();
+    }
+  }
+  ImGui::EndChild();
+  ImGui::SameLine();
+
+  // the pane
+  ImGui::BeginChild("##pane", ImVec2(0.0f, -footer), ImGuiChildFlags_None, ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar);
+  if (Page* p = current_page()) {
+    std::string crumb = entry_label();
+    for (auto& sub : entries_[entry_].stack) crumb += "  >  " + sub->title();
+    ImGui::SeparatorText(crumb.c_str());
+    PaneContext ctx;
+    ctx.scale = s;
+    ctx.focused = zone_ == Zone::Pane;
+    p->draw(*this, ctx);
+  } else if (entry_ >= 0 && entry_ < (int)entries_.size()) {   // an action: say what A does
+    const Entry& e = entries_[entry_];
+    ImGui::SeparatorText(e.label.c_str());
+    ImGui::TextColored(t.dim, "%s", confirm_entry_ == entry_ ? "A again does it, B does not." : ("A: " + e.label).c_str());
+  }
+  ImGui::EndChild();
+
+  // the buttons and the hint line
+  ImGui::Separator();
+  auto b = buttons();
+  if (button_ >= (int)b.size()) button_ = 0;
+  if (zone_ == Zone::Buttons && !b[button_].enabled)
+    for (int i = 0; i < (int)b.size(); ++i)
+      if (b[i].enabled) { button_ = i; break; }
+  for (int i = 0; i < (int)b.size(); ++i) {
+    if (i) ImGui::SameLine();
+    if (!b[i].enabled) ImGui::BeginDisabled();
+    const bool hit = ImGui::Button(b[i].label.c_str(), ImVec2(std::max(120.0f * s, ImGui::CalcTextSize(b[i].label.c_str()).x + 24.0f * s), 0.0f));
+    if (!b[i].enabled) ImGui::EndDisabled();
+    if (zone_ == Zone::Buttons && i == button_) detail::cursor_outline(dl, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), t, s);
+    if (hit) {
+      log("button " + b[i].label);
+      b[i].run();
+      if (!open_) break;
+    }
+  }
+  if (!status_.empty()) {
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(status_error_ ? t.bad : t.good, "%s", status_.c_str());
+  }
+  {
+    std::string hint = "A choose   B back   LB / RB page   " + shortcut_words() + " closes";
+    ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
+    ImGui::TextUnformatted(hint.c_str());
+    if (!footer_text.empty()) {
+      const float fw = ImGui::CalcTextSize(footer_text.c_str()).x;
+      ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - t.window_padding.x * s - fw));
+      ImGui::TextUnformatted(footer_text.c_str());
+    }
+    ImGui::PopStyleColor();
+  }
+  ImGui::End();
+  ImGui::PopStyleColor(kColours);
+  ImGui::PopStyleVar(kVars);
+}
+
+void Menu::draw_notices(const Frame& f) {
+  if (notices_.empty()) return;
+  const Theme& t = theme_;
+  const float s = scale_;
+  constexpr int kMaxShown = 3;
+  int live = 0;
+  for (auto& n : notices_) {
+    if (n.t0 >= 0.0) ++live;
+    else if (live < kMaxShown) {
+      n.t0 = now_;
+      ++live;
+    }
+  }
+  notices_.erase(std::remove_if(notices_.begin(), notices_.end(), [&](const NoticeItem& n) { return n.t0 >= 0.0 && now_ - n.t0 >= n.seconds; }),
+                 notices_.end());
+  float y = 12.0f * s;
+  int k = 0;
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.window_rounding * s);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.window_padding.x * s, t.window_padding.y * s * 0.8f));
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, t.window_bg);
+  ImGui::PushStyleColor(ImGuiCol_Border, t.marker);
+  for (auto& n : notices_) {
+    if (n.t0 < 0.0) continue;
+    const float age = float(now_ - n.t0);
+    float alpha = age < 0.25f ? age / 0.25f : age > n.seconds - 0.4f ? (n.seconds - age) / 0.4f : 1.0f;
+    alpha = std::clamp(alpha, 0.0f, 1.0f);
+    ImGui::SetNextWindowPos(ImVec2(f.display.x * 0.5f, y), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(t.notice_width * s, 0.0f), ImVec2(t.notice_width * s, 10000.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    char name[40];
+    std::snprintf(name, sizeof name, "##pmenu_notice%d", k++);
+    ImGui::Begin(name, nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                     ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // over the menu too
+    const float icon = 56.0f * s;
+    if (n.icon.valid()) {
+      const ImVec2 p = ImGui::GetCursorScreenPos();
+      ImGui::GetWindowDrawList()->AddImage(ImTextureRef(n.icon.texture), p, ImVec2(p.x + icon, p.y + icon), n.icon.uv0, n.icon.uv1);
+      ImGui::Dummy(ImVec2(icon, icon));
+      ImGui::SameLine();
+    }
+    ImGui::BeginGroup();
+    ImGui::TextColored(t.marker, "%s", n.title.c_str());
+    if (!n.body.empty()) {
+      ImGui::PushTextWrapPos(0.0f);
+      ImGui::TextUnformatted(n.body.c_str());
+      ImGui::PopTextWrapPos();
+    }
+    ImGui::EndGroup();
+    y += ImGui::GetWindowHeight() + 8.0f * s;
+    ImGui::End();
+    ImGui::PopStyleVar();
+  }
+  ImGui::PopStyleColor(2);
+  ImGui::PopStyleVar(2);
+}
+
+}  // namespace pmenu

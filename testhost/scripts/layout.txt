@@ -1,0 +1,57 @@
+# The look at three window sizes, every entry of the list, sub pages, notices.
+size 1280 800
+frames 30
+open
+shot deck_display
+nav b
+shot deck_list_focused
+nav down
+nav down
+nav right
+shot deck_controls
+nav down 3
+nav a
+expect focus "pane:Keyboard keys/key_a"
+nav down 15
+shot deck_keyboard_keys_scrolled
+nav b
+nav b
+nav down
+expect focus list:Achievements
+shot deck_achievements_icons
+nav right
+nav down 20
+shot deck_achievements_scrolled
+nav b
+icons off
+nav up
+nav down
+shot deck_achievements_no_icons
+nav down
+nav right
+nav a
+shot deck_updates_after_check
+nav b
+nav down
+expect focus list:Debug
+shot deck_debug
+nav down
+nav a
+shot deck_quit_confirm
+nav b
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+shot deck_notice_over_menu
+close
+notice "Settings not saved" "Could not write the settings file (a stand-in message)."
+shot deck_notice_game_running
+wait 5
+size 1280 720
+open
+shot w720_display
+size 1920 1080
+shot w1080_display
+nav lb
+shot w1080_debug_via_lb
+size 3840 2160
+shot w2160_display
+close

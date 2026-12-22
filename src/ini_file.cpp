@@ -1,0 +1,188 @@
+// IniFile: an ini file edited in place. The line rules (sections, '=' pairs, '#' / ';' comments at the start of a
+// line or after whitespace, first line wins, quotes stripped) follow the owner's settings screen in one of his ports.
+#include "ports_menu/ports_menu.h"
+
+#include <cctype>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace pmenu {
+namespace {
+
+std::string trim(const std::string& s) {
+  size_t a = 0, b = s.size();
+  while (a < b && std::isspace((unsigned char)s[a])) ++a;
+  while (b > a && std::isspace((unsigned char)s[b - 1])) --b;
+  return s.substr(a, b - a);
+}
+std::string lower(std::string s) {
+  for (auto& c : s) c = (char)std::tolower((unsigned char)c);
+  return s;
+}
+std::vector<std::string> split_lines(const std::string& t) {
+  std::vector<std::string> v;
+  size_t p = 0;
+  while (p <= t.size()) {
+    size_t q = t.find('\n', p);
+    if (q == std::string::npos) q = t.size();
+    std::string l = t.substr(p, q - p);
+    if (!l.empty() && l.back() == '\r') l.pop_back();
+    v.push_back(l);
+    p = q + 1;
+  }
+  if (!v.empty() && v.back().empty()) v.pop_back();
+  return v;
+}
+size_t comment_start(const std::string& s) {
+  for (size_t i = 0; i < s.size(); ++i)
+    if ((s[i] == '#' || s[i] == ';') && (i == 0 || std::isspace((unsigned char)s[i - 1]))) return i;
+  return std::string::npos;
+}
+std::string section_of(const std::string& line) {   // "[Display]" -> "display"; anything else -> ""
+  std::string s = line;
+  size_t c = comment_start(s);
+  if (c != std::string::npos) s.resize(c);
+  s = trim(s);
+  if (s.size() >= 2 && s.front() == '[' && s.back() == ']') return lower(trim(s.substr(1, s.size() - 2)));
+  return std::string();
+}
+bool key_of(const std::string& line, std::string& key, size_t& eq_pos) {
+  size_t c = comment_start(line);
+  std::string s = c == std::string::npos ? line : line.substr(0, c);
+  size_t eq = s.find('=');
+  if (eq == std::string::npos) return false;
+  key = lower(trim(s.substr(0, eq)));
+  eq_pos = eq;
+  return !key.empty();
+}
+bool read_file(const std::string& p, std::string& out) {
+  FILE* f = std::fopen(p.c_str(), "rb");
+  if (!f) return false;
+  char buf[4096];
+  size_t n;
+  out.clear();
+  while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+  std::fclose(f);
+  return true;
+}
+bool write_file_atomic(const std::string& p, const std::string& data) {
+  const std::string tmp = p + ".tmp";
+  FILE* f = std::fopen(tmp.c_str(), "wb");
+  if (!f) return false;
+  bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+  ok = (std::fclose(f) == 0) && ok;
+  if (!ok) {
+    std::remove(tmp.c_str());
+    return false;
+  }
+#ifdef _WIN32
+  if (!MoveFileExA(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    std::remove(tmp.c_str());
+    return false;
+  }
+#else
+  if (std::rename(tmp.c_str(), p.c_str()) != 0) {
+    std::remove(tmp.c_str());
+    return false;
+  }
+#endif
+  return true;
+}
+
+}  // namespace
+
+IniFile::IniFile(std::string path, std::string template_text) : path_(std::move(path)), template_(std::move(template_text)) {}
+
+bool IniFile::get(const std::string& text, const std::string& section, const std::string& key, std::string& value) {
+  const std::string want_s = lower(section), want_k = lower(key);
+  std::string cur;
+  for (auto& l : split_lines(text)) {
+    std::string sec = section_of(l);
+    if (!sec.empty()) {
+      cur = sec;
+      continue;
+    }
+    std::string k;
+    size_t eq = 0;
+    if (!key_of(l, k, eq) || cur != want_s || k != want_k) continue;
+    size_t c = comment_start(l);
+    std::string v = trim(l.substr(eq + 1, c == std::string::npos ? std::string::npos : c - eq - 1));
+    if (v.size() >= 2 && ((v.front() == '"' && v.back() == '"') || (v.front() == '\'' && v.back() == '\'')))
+      v = v.substr(1, v.size() - 2);
+    value = v;
+    return true;   // the first line wins
+  }
+  return false;
+}
+
+void IniFile::set(std::string& text, const std::string& section, const std::string& key, const std::string& value) {
+  const bool crlf = text.find("\r\n") != std::string::npos;
+  const std::string want_s = lower(section), want_k = lower(key);
+  std::vector<std::string> L = split_lines(text);
+  std::string cur;
+  long sec_last = -1;
+  bool in_sec = false, done = false;
+  for (size_t i = 0; i < L.size() && !done; ++i) {
+    std::string sec = section_of(L[i]);
+    if (!sec.empty()) {
+      cur = sec;
+      in_sec = (cur == want_s);
+      if (in_sec) sec_last = (long)i;
+      continue;
+    }
+    if (!in_sec) continue;
+    if (!trim(L[i]).empty()) sec_last = (long)i;
+    std::string k;
+    size_t eq = 0;
+    if (!key_of(L[i], k, eq) || k != want_k) continue;
+    size_t c = comment_start(L[i]);
+    std::string tail = c == std::string::npos ? std::string() : std::string("    ") + L[i].substr(c);
+    L[i] = L[i].substr(0, eq + 1) + " " + value + (value.empty() && tail.empty() ? "" : tail);
+    while (!L[i].empty() && L[i].back() == ' ') L[i].pop_back();
+    done = true;
+  }
+  if (!done) {
+    const std::string line = key + " = " + value;
+    if (sec_last >= 0) {
+      L.insert(L.begin() + sec_last + 1, line);
+    } else {
+      if (!L.empty() && !trim(L.back()).empty()) L.push_back("");
+      L.push_back("[" + section + "]");
+      L.push_back(line);
+    }
+  }
+  std::string out;
+  for (auto& l : L) {
+    out += l;
+    out += crlf ? "\r\n" : "\n";
+  }
+  text = out;
+}
+
+bool IniFile::read(const std::string& section, const std::string& key, std::string& value) {
+  std::string text;
+  if (!read_file(path_, text)) return false;
+  return get(text, section, key, value);
+}
+
+bool IniFile::write(const std::vector<Change>& changes, std::string* why) {
+  if (changes.empty()) return true;
+  std::string text;
+  if (!read_file(path_, text)) text = template_;   // no file yet: start from the game's template (may be empty)
+  for (const auto& c : changes) set(text, c.section, c.key, c.value);
+  if (!write_file_atomic(path_, text)) {
+    if (why) *why = "Could not write " + path_;
+    return false;
+  }
+  return true;
+}
+
+}  // namespace pmenu
