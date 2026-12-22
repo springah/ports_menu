@@ -20,6 +20,8 @@
 //   - It uses ImGui windows of its own with ImGuiWindowFlags_NoNav: the host's ImGui navigation flags do not
 //     matter, and the menu's focus is its own (see Nav).
 //   - One shortcut opens and closes it in every game (Shortcut, defined once in shortcut.cpp).
+//   - It opens with the cursor in the left list, on the page entry it was last on (the first one the first time);
+//     never on an action, also when it was closed from one or by way of one. Each page remembers its own row. Both last as long as the Menu object; nothing of it is stored.
 //
 // Pausing (contract):
 //   Pausing is not required and is not the expected default. The game normally keeps running behind the open menu
@@ -256,7 +258,8 @@ class Page {
   // A navigation event while the cursor is in this page. Return true when used. Unused events: Back and Left go to
   // the left list (Back pops a sub page first), Down at the bottom goes to the buttons.
   virtual bool nav(Menu& menu, Nav n) = 0;
-  // Called once when the cursor comes into the page (from the list or the buttons).
+  // Called when the cursor comes into the page: from the list, from the buttons (from_below), by LB / RB, or back
+  // from a sub page. Opening the menu does not call it: the cursor starts in the left list.
   virtual void enter(Menu&, bool from_below) { (void)from_below; }
   virtual bool can_take_cursor(const Menu&) const { return true; }
   virtual void draw(Menu& menu, const PaneContext& ctx) = 0;
@@ -280,10 +283,15 @@ class RowsPage final : public Page {
  private:
   bool focusable(const Menu& menu, const Row& r) const;
   bool activate(Menu& menu, const Row& r, int dir);
+  static std::string row_key(const Row& r);
+  void put_cursor(int i);            // onto this row of cached_, and remember which one it is
+  void refresh();                    // asks for the rows again; the cursor follows its row
+  bool on_remembered_row() const;
   std::string title_;
   std::function<std::vector<Row>()> rows_;
   std::vector<Row> cached_;
   int cursor_ = -1;
+  std::string cursor_key_;
   bool scroll_to_cursor_ = false;
 };
 
@@ -300,17 +308,21 @@ class ListPage final : public Page {
   ListPage(std::string title, std::function<std::string()> summary, std::function<std::vector<ListItem>()> items);
   std::string title() const override { return title_; }
   void on_show(Menu&) override;
+  void enter(Menu& menu, bool from_below) override;
   bool nav(Menu& menu, Nav n) override;
   void draw(Menu& menu, const PaneContext& ctx) override;
   std::string describe() const override;
   int selected() const { return sel_; }
 
  private:
+  void refresh();       // asks for the items again; the selection follows its item
+  void select(int i);
   std::string title_;
   std::function<std::string()> summary_;
   std::function<std::vector<ListItem>()> items_;
   std::vector<ListItem> cached_;
   int sel_ = 0;
+  std::string sel_title_;
   bool scroll_ = true;
 };
 
@@ -464,7 +476,8 @@ class Menu {
   bool open_ = false;
   bool paused_ = false;
   int entry_ = 0;
-  Zone zone_ = Zone::Pane;
+  int page_entry_ = -1;          // the last entry_ that was a page: where the menu opens
+  Zone zone_ = Zone::List;
   int button_ = 0;
   int confirm_entry_ = -1;
   std::string capture_id_;

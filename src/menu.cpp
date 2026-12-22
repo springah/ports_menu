@@ -94,22 +94,21 @@ void Menu::open() {
   opened_this_frame_ = true;
   confirm_entry_ = -1;
   capture_id_.clear();
-  if (entry_ < 0 || entry_ >= (int)entries_.size() || entries_[entry_].type != Entry::Type::Page) {
+  // never on an action: the last page entry instead, or the first one when there is none yet
+  auto is_page = [this](int i) { return i >= 0 && i < (int)entries_.size() && entries_[i].type == Entry::Type::Page; };
+  if (!is_page(entry_)) entry_ = page_entry_;
+  if (!is_page(entry_)) {
     entry_ = 0;
-    while (entry_ < (int)entries_.size() && entries_[entry_].type != Entry::Type::Page) ++entry_;
+    while (entry_ < (int)entries_.size() && !is_page(entry_)) ++entry_;
   }
+  page_entry_ = entry_;
   if (!paused_ && hooks_.set_paused) {
     paused_ = true;
     hooks_.set_paused(true);
   }
   log("open");
-  if (Page* p = current_page()) {
-    p->on_show(*this);
-    zone_ = p->can_take_cursor(*this) ? Zone::Pane : Zone::List;
-    if (zone_ == Zone::Pane) p->enter(*this, false);
-  } else {
-    zone_ = Zone::List;
-  }
+  zone_ = Zone::List;   // always from the left list, on the page entry it was last on
+  if (Page* p = current_page()) p->on_show(*this);
 }
 
 void Menu::close() {
@@ -183,6 +182,7 @@ void Menu::select_entry(int i, bool keep_zone) {
   if (i != entry_) {
     if (entry_ >= 0 && entry_ < (int)entries_.size()) entries_[entry_].stack.clear();
     entry_ = i;
+    if (entries_[i].type == Entry::Type::Page) page_entry_ = i;
     confirm_entry_ = -1;
     if (Page* p = current_page()) p->on_show(*this);
   }

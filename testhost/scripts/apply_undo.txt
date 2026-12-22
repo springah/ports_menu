@@ -2,6 +2,7 @@
 # keeping its comments; a "next start" setting is not applied live.
 size 1280 800
 open
+nav right
 # choice: right, right, left
 nav right
 nav right
@@ -57,6 +58,8 @@ expect file-has "keep_me = 42"
 expect ini display renderer vulkan
 # a key the file did not have goes at the end of its section
 open
+expect focus list:Display
+nav right
 nav rb
 nav down
 nav right 4
@@ -65,6 +68,8 @@ expect ini sound music_volume 100
 # the explicit Save button rule: close keeps the change for this run but does not write it
 rule savebutton
 open
+nav right
+expect focus pane:Sound/music_volume
 nav up
 nav left
 expect value volume 75
@@ -72,6 +77,7 @@ shot save_button_rule
 close
 expect ini sound volume 80
 open
+nav right
 nav down 3
 expect focus buttons:Save
 nav a

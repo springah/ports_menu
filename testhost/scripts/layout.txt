@@ -2,9 +2,11 @@
 size 1280 800
 frames 30
 open
+expect focus list:Display
+shot deck_just_opened
+nav right
 shot deck_display
 nav b
-shot deck_list_focused
 nav down
 nav down
 nav right
@@ -47,6 +49,10 @@ shot deck_notice_game_running
 wait 5
 size 1280 720
 open
+expect focus list:Debug
+nav right
+nav rb
+expect focus pane:Display/window_size
 shot w720_display
 size 1920 1080
 shot w1080_display

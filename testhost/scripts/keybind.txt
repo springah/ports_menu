@@ -1,6 +1,7 @@
 # A key-binding row: A waits for a key, the next key pressed is the binding, Esc or B cancels and goes nowhere else.
 size 1280 800
 open
+nav right
 nav rb 2
 expect focus pane:Controls/keyboard_pad
 nav down 3

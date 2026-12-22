@@ -1,4 +1,5 @@
-// Unit tests for the model, the ini editing and the shortcut / input contract; no window, no picture.
+// Unit tests for the model, the ini editing, the shortcut / input contract and what the menu remembers; no window,
+// no picture.
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -210,7 +211,8 @@ static void test_no_pause_hook() {
   in.pads[0] = Pad();
   in.pads[0].connected = true;
   CHECK(step(3) && menu->is_open());   // open, nothing held: still the menu's
-  // the menu works: A on the first row flips the toggle
+  // the menu works: Right into the rows, A on the first one flips the toggle
+  menu->nav(Nav::Right);
   menu->nav(Nav::Accept);
   CHECK(m.get("t") == "true" && applied["t"] == "true");
   // L3+R3 closes; the latch holds until they are let go
@@ -238,13 +240,239 @@ static void test_no_pause_hook() {
   CHECK(opens == 3 && closes == 2);
 }
 
+// Where the cursor starts, and what is remembered over leaving a page and over close and open.
+static void test_start_and_remember() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  bool show_c = true, show_t = true, n_enabled = true;
+  std::vector<std::string> songs{"S1", "S2", "S3", "S4"};
+  Menu menu(m, nullptr, Hooks());
+  menu.add_action("Act", [] {});   // an action first: the first open must still land on a page
+  menu.add_category("One", [&] {
+    std::vector<Row> r;
+    if (show_t) r.push_back(Row::setting("t"));
+    if (show_c) r.push_back(Row::setting("c"));
+    r.push_back(Row::setting("n"));
+    r.back().enabled = [&] { return n_enabled; };
+    r.push_back(Row::setting("k"));
+    return r;
+  });
+  menu.add_category("Two", [] { return std::vector<Row>{Row::heading("H"), Row::setting("r"), Row::action("Go", "Go", [] {})}; });
+  menu.add_page("Songs", std::make_unique<ListPage>("Songs", nullptr, [&] {
+    std::vector<ListItem> items;
+    for (const auto& s : songs) {
+      items.emplace_back();
+      items.back().title = s;
+    }
+    return items;
+  }));
+  auto at = [&](const char* where) {
+    const std::string f = menu.focus_description();
+    if (f != where) std::printf("     at %s, wanted %s\n", f.c_str(), where);
+    return f == where;
+  };
+  auto reopen = [&] { menu.close(); menu.open(); };
+
+  // the first open: the list, the first page entry; Right and A both go into the rows
+  CHECK(menu.zone() == Menu::Zone::List);
+  menu.open();
+  CHECK(at("list:One"));
+  menu.nav(Nav::Right);
+  CHECK(at("pane:One/t"));
+  menu.nav(Nav::Back);
+  menu.nav(Nav::Accept);
+  CHECK(at("pane:One/t"));
+  // the row is kept over leaving and coming back, by the list and by LB / RB
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Back);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Right);
+  CHECK(at("pane:Two/r"));
+  menu.nav(Nav::Down);
+  menu.nav(Nav::PrevEntry);
+  CHECK(at("pane:One/c"));
+  menu.nav(Nav::NextEntry);
+  CHECK(at("pane:Two/Go"));
+  // ... and over close and open, from the rows and from the buttons
+  reopen();
+  CHECK(at("list:Two"));
+  menu.nav(Nav::Right);
+  CHECK(at("pane:Two/Go"));
+  menu.nav(Nav::Down);
+  CHECK(at("buttons:Close"));
+  menu.nav(Nav::Accept);
+  CHECK(!menu.is_open());
+  menu.open();
+  CHECK(at("list:Two"));
+  menu.nav(Nav::PrevEntry);
+  CHECK(at("list:One"));   // LB / RB from the list stay in the list
+  menu.nav(Nav::Right);
+  CHECK(at("pane:One/c"));
+  // a row above goes away and comes back: still the same row
+  reopen();
+  show_t = false;
+  menu.nav(Nav::Right);
+  CHECK(at("pane:One/c"));
+  reopen();
+  show_t = true;
+  menu.nav(Nav::Right);
+  CHECK(at("pane:One/c"));
+  // the row itself is hidden: its neighbour, not the top; hidden and back while away: the row again
+  menu.nav(Nav::Back);
+  show_c = false;
+  menu.nav(Nav::Right);
+  CHECK(at("pane:One/n"));
+  show_c = true;
+  menu.nav(Nav::Up);
+  CHECK(at("pane:One/c"));
+  menu.nav(Nav::Down);
+  // the row is disabled: its neighbour
+  menu.nav(Nav::Back);
+  n_enabled = false;
+  menu.nav(Nav::Right);
+  CHECK(at("pane:One/k"));
+  n_enabled = true;
+  // the last row, hidden rows before it: past the end of what is left
+  menu.nav(Nav::Back);
+  show_t = show_c = false;
+  menu.nav(Nav::Right);
+  CHECK(at("pane:One/k"));
+  show_t = show_c = true;
+  // the list page: the item, also when another one comes in above it
+  menu.nav(Nav::NextEntry);
+  menu.nav(Nav::NextEntry);
+  CHECK(at("pane:Songs/S1"));
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Down);
+  reopen();
+  CHECK(at("list:Songs"));
+  menu.nav(Nav::Right);
+  CHECK(at("pane:Songs/S3"));
+  songs.insert(songs.begin(), "S0");
+  reopen();
+  menu.nav(Nav::Right);
+  CHECK(at("pane:Songs/S3"));
+  // a sub page takes the cursor; closed inside it, the menu opens on the entry without it
+  menu.push(std::make_unique<RowsPage>("Sub", [] { return std::vector<Row>{Row::setting("k")}; }));
+  CHECK(at("pane:Sub/k"));
+  reopen();
+  CHECK(at("list:Songs"));
+  menu.nav(Nav::Right);
+  CHECK(at("pane:Songs/S3"));
+  // closed on an action: the last page entry the cursor was on (here the first one, just under the action)
+  menu.nav(Nav::Back);
+  for (int i = 0; i < 3; ++i) menu.nav(Nav::Up);
+  CHECK(at("list:Act"));
+  reopen();
+  CHECK(at("list:One"));
+}
+
+// Closed from an action entry, or by way of one: the next open is on the last page entry, on its own row.
+static void test_reopen_after_action() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("t")}; });
+  menu.add_category("Two", [] { return std::vector<Row>{Row::setting("c"), Row::setting("n")}; });
+  menu.add_action("Quit", [] {});
+  RawInput in;
+  bool f4 = false;
+  in.key_down = [&](ImGuiKey k) { return f4 && k == shortcut().key; };
+  auto press_f4 = [&] {
+    f4 = true;
+    menu.update_input(in, 1.0f / 60.0f);
+    f4 = false;
+    menu.update_input(in, 1.0f / 60.0f);
+  };
+  press_f4();
+  CHECK(menu.focus_description() == "list:One");
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Back);
+  // the shortcut while on Quit
+  menu.nav(Nav::Down);
+  CHECK(menu.focus_description() == "list:Quit");
+  press_f4();
+  CHECK(!menu.is_open());
+  press_f4();
+  CHECK(menu.focus_description() == "list:Two");
+  menu.nav(Nav::Right);
+  CHECK(menu.focus_description() == "pane:Two/n");
+  menu.nav(Nav::Back);
+  // through Quit to the Close button
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Down);
+  CHECK(menu.focus_description() == "buttons:Close");
+  menu.nav(Nav::Accept);
+  CHECK(!menu.is_open());
+  press_f4();
+  CHECK(menu.focus_description() == "list:Two");
+  menu.nav(Nav::Right);
+  CHECK(menu.focus_description() == "pane:Two/n");
+}
+
+// The same with the mouse, through ImGui's own input queue and real draws (nothing is shown anywhere).
+static void test_mouse_remember() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("t"), Row::setting("c"), Row::setting("n")}; });
+  menu.add_category("Two", [] { return std::vector<Row>{Row::setting("r")}; });
+  ImGuiIO& io = ImGui::GetIO();
+  io.IniFilename = nullptr;
+  io.DisplaySize = ImVec2(1280, 720);
+  unsigned char* px = nullptr;
+  int w = 0, h = 0;
+  io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+  auto frame = [&] {
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    menu.draw(Frame());
+    ImGui::Render();
+  };
+  auto click = [&](float x, float y) {
+    io.AddMousePosEvent(x, y);
+    frame();
+    frame();
+    io.AddMouseButtonEvent(0, true);
+    frame();
+    io.AddMouseButtonEvent(0, false);
+    frame();
+  };
+  const float list_x = 250.0f, entry1 = 105.0f, entry2 = 141.0f;   // the default Theme at 1280 x 720
+  menu.open();
+  frame();
+  click(450.0f, 155.0f);   // the label of the second row
+  menu.nav(Nav::Right);
+  CHECK(menu.focus_description() == "pane:One/c");
+  click(list_x, entry2);
+  CHECK(menu.focus_description() == "list:Two");
+  click(list_x, entry1);
+  CHECK(menu.focus_description() == "list:One");
+  menu.nav(Nav::Right);
+  CHECK(menu.focus_description() == "pane:One/c");
+  click(list_x, entry2);
+  menu.close();
+  frame();
+  menu.open();
+  frame();
+  CHECK(menu.focus_description() == "list:Two");
+  click(list_x, entry1);
+  menu.nav(Nav::Accept);
+  CHECK(menu.focus_description() == "pane:One/c");
+}
+
 int main() {
-  ImGui::CreateContext();   // key names only; nothing is drawn
+  ImGui::CreateContext();
   test_ini_text();
   test_model();
   test_store_roundtrip();
   test_input_contract();
   test_no_pause_hook();
+  test_start_and_remember();
+  test_reopen_after_action();
+  test_mouse_remember();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

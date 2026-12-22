@@ -1,6 +1,9 @@
 # Pad-style navigation only: the list, the rows, LB / RB, sub pages, the buttons.
 size 1280 800
 open
+# the cursor starts in the left list, on the first page; Right (or A) goes into its rows
+expect focus list:Display
+nav right
 expect focus pane:Display/window_size
 nav down
 expect focus pane:Display/fullscreen
@@ -63,4 +66,91 @@ expect focus list:Quit
 # B on the list closes the menu
 nav b
 expect open no
+# closed on an action entry: the next open is on the last page entry the cursor was on
+open
+expect focus list:Debug
+nav rb
+expect focus list:Display
+nav a
+expect focus pane:Display/fullscreen
+# close and open: in the list, on the entry it was on, and every page still on its own row
+nav down 2
+nav rb
+expect focus pane:Sound/mute
+close
+open
+expect focus list:Sound
+nav right
+expect focus pane:Sound/mute
+nav lb
+expect focus pane:Display/frame_rate
+nav rb 3
+expect focus "pane:Achievements/Stand-in award 1"
+nav down 6
+close
+open
+expect focus list:Achievements
+nav right
+expect focus "pane:Achievements/Stand-in award 7"
+nav b
+nav up 2
+nav down 2
+nav a
+expect focus "pane:Achievements/Stand-in award 7"
+# closed inside a sub page: the sub page is dropped, the row that opened it is remembered
+nav lb
+expect focus "pane:Controls/Keyboard keys"
+nav a
+nav down 3
+close
+open
+expect focus list:Controls
+nav right
+expect focus "pane:Controls/Keyboard keys"
+# the same with the pad and the keyboard as they really arrive: closed and opened by the shortcut
+key F4
+expect open no
+press start+back
+expect focus list:Controls
+press a
+expect focus "pane:Controls/Keyboard keys"
+press up
+press l3+r3
+expect open no
+key F4
+expect focus list:Controls
+key Enter
+expect focus pane:Controls/stick_response
+key PageUp
+expect focus pane:Sound/mute
+# closed by the shortcut while on Quit: the last page entry, and its row
+nav lb 2
+nav down
+expect focus pane:Debug/show_frame_times
+nav b
+nav down
+expect focus list:Quit
+key F4
+expect open no
+key F4
+expect focus list:Debug
+nav right
+expect focus pane:Debug/show_frame_times
+nav b
+nav down
+expect focus list:Quit
+press l3+r3
+expect open no
+press start+back
+expect focus list:Debug
+# down the list through Quit to the Close button: the same
+nav down 2
+expect focus buttons:Close
+nav a
+expect open no
+key F4
+expect focus list:Debug
+nav right
+expect focus pane:Debug/show_frame_times
+close
 expect log-count "game paused" 0

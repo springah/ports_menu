@@ -63,21 +63,39 @@ bool RowsPage::can_take_cursor(const Menu& menu) const {
   return false;
 }
 
-void RowsPage::enter(Menu& menu, bool from_below) {
+// Rows can come, go and be disabled between frames, so the page remembers which row it was on, not only its number.
+std::string RowsPage::row_key(const Row& r) {
+  return r.type == Row::Type::Setting ? "s:" + r.setting_id : "r:" + r.label;
+}
+
+void RowsPage::put_cursor(int i) {
+  cursor_ = i;
+  cursor_key_ = row_key(cached_[i]);
+}
+
+void RowsPage::refresh() {
   cached_ = rows_ ? rows_() : std::vector<Row>();
+  if (cursor_ < 0 || on_remembered_row()) return;
+  for (int i = 0; i < (int)cached_.size(); ++i)
+    if (row_key(cached_[i]) == cursor_key_) { cursor_ = i; break; }
+}
+
+bool RowsPage::on_remembered_row() const {
+  return cursor_ >= 0 && cursor_ < (int)cached_.size() && row_key(cached_[cursor_]) == cursor_key_;
+}
+
+void RowsPage::enter(Menu& menu, bool from_below) {
+  refresh();
   const int n = (int)cached_.size();
-  if (cursor_ >= 0 && cursor_ < n && focusable(menu, cached_[cursor_]) && !from_below) {
-    scroll_to_cursor_ = true;
-    return;
-  }
-  cursor_ = -1;
-  if (from_below) {
-    for (int i = n - 1; i >= 0; --i)
-      if (focusable(menu, cached_[i])) { cursor_ = i; break; }
-  } else {
-    for (int i = 0; i < n; ++i)
-      if (focusable(menu, cached_[i])) { cursor_ = i; break; }
-  }
+  // the row it was on; if that one is gone or disabled, the nearest one after it, else before it
+  const int from = from_below ? n : std::clamp(cursor_, 0, n);
+  int to = -1;
+  for (int i = from; i < n && to < 0; ++i)
+    if (focusable(menu, cached_[i])) to = i;
+  for (int i = from - 1; i >= 0 && to < 0; --i)
+    if (focusable(menu, cached_[i])) to = i;
+  if (to >= 0) put_cursor(to);
+  else cursor_ = -1;
   scroll_to_cursor_ = true;
 }
 
@@ -125,9 +143,9 @@ bool RowsPage::activate(Menu& menu, const Row& r, int dir) {
 }
 
 bool RowsPage::nav(Menu& menu, Nav n) {
-  cached_ = rows_ ? rows_() : std::vector<Row>();
+  refresh();
+  if (!on_remembered_row() || !focusable(menu, cached_[cursor_])) enter(menu, false);
   const int count = (int)cached_.size();
-  if (cursor_ < 0 || cursor_ >= count || !focusable(menu, cached_[cursor_])) enter(menu, false);
   if (cursor_ < 0) return false;
   const Row& r = cached_[cursor_];
   switch (n) {
@@ -136,7 +154,7 @@ bool RowsPage::nav(Menu& menu, Nav n) {
       const int d = n == Nav::Up ? -1 : 1;
       for (int i = cursor_ + d; i >= 0 && i < count; i += d)
         if (focusable(menu, cached_[i])) {
-          cursor_ = i;
+          put_cursor(i);
           scroll_to_cursor_ = true;
           return true;
         }
@@ -170,9 +188,9 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
   const Theme& t = menu.theme();
   const float s = ctx.scale;
   Model& m = menu.model();
-  cached_ = rows_ ? rows_() : std::vector<Row>();
+  refresh();
+  if (ctx.focused && (!on_remembered_row() || !focusable(menu, cached_[cursor_]))) enter(menu, false);
   const int count = (int)cached_.size();
-  if (ctx.focused && (cursor_ < 0 || cursor_ >= count || !focusable(menu, cached_[cursor_]))) enter(menu, false);
 
   // the help of the row under the cursor, and the "next start" note, sit under the rows
   bool any_next_start = false;
@@ -250,7 +268,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
           detail::text_in(dl, ImVec2(va.x + aw, a.y), ImVec2(vb.x - aw, b.y), txt, m.shown(st->id).c_str(), 0.5f);
           if (click_l || click_r) {
             const float mx = ImGui::GetIO().MousePos.x;
-            cursor_ = i;
+            put_cursor(i);
             if (click_r || (mx >= va.x && mx < va.x + aw)) {
               if (m.step(st->id, -1)) menu.log("set " + st->id + " = " + m.get(st->id));
             } else if (mx >= vb.x - aw) {
@@ -267,7 +285,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
           dl->AddRectFilled(va, ImVec2(va.x + (vb.x - va.x) * f, vb.y), col(t.accent, 0.55f), fr);
           detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), txt, m.shown(st->id).c_str(), 0.5f);
           if ((click_l || (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))) && ImGui::GetIO().MousePos.x >= va.x) {
-            cursor_ = i;
+            put_cursor(i);
             const float k = std::clamp((ImGui::GetIO().MousePos.x - va.x) / (vb.x - va.x), 0.0f, 1.0f);
             if (m.set(st->id, std::to_string(st->min + (int)((st->max - st->min) * k + 0.5f)))) menu.log("set " + st->id + " = " + m.get(st->id));
           }
@@ -282,10 +300,10 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
         }
       }
       if (st->kind != Kind::Choice && st->kind != Kind::Slider && click_l) {
-        cursor_ = i;
+        put_cursor(i);
         activate(menu, r, 1);
       }
-      if (st->kind == Kind::Toggle && click_r) cursor_ = i;
+      if (st->kind == Kind::Toggle && click_r) put_cursor(i);
     } else if (r.type == Row::Type::Text) {
       const std::string v = r.value ? r.value() : std::string();
       detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), col(detail::tone_colour(t, r.tone)), v.c_str());
@@ -296,7 +314,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
       dl->AddRectFilled(va, vb, col(t.frame_bg, enabled ? 1.0f : 0.5f), fr);
       detail::text_in(dl, va, vb, txt, v.c_str(), 0.5f);
       if (click_l && enabled) {
-        cursor_ = i;
+        put_cursor(i);
         activate(menu, r, 1);
       }
     }
@@ -336,9 +354,23 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
 ListPage::ListPage(std::string title, std::function<std::string()> summary, std::function<std::vector<ListItem>()> items)
     : title_(std::move(title)), summary_(std::move(summary)), items_(std::move(items)) {}
 
-void ListPage::on_show(Menu&) {
+void ListPage::on_show(Menu&) { refresh(); }
+
+void ListPage::enter(Menu&, bool) { select(sel_); }
+
+// The items can change between two shows, so the page remembers which item was selected, not only its number.
+void ListPage::refresh() {
   cached_ = items_ ? items_() : std::vector<ListItem>();
   scroll_ = true;
+  const int count = (int)cached_.size();
+  if (sel_title_.empty() || (sel_ < count && cached_[sel_].title == sel_title_)) return;
+  for (int i = 0; i < count; ++i)
+    if (cached_[i].title == sel_title_) { sel_ = i; break; }
+}
+
+void ListPage::select(int i) {
+  sel_ = i;
+  if (i >= 0 && i < (int)cached_.size()) sel_title_ = cached_[i].title;
 }
 
 std::string ListPage::describe() const {
@@ -348,8 +380,8 @@ std::string ListPage::describe() const {
 
 bool ListPage::nav(Menu&, Nav n) {
   const int count = (int)cached_.size();
-  if (n == Nav::Up && sel_ > 0) { --sel_; scroll_ = true; return true; }
-  if (n == Nav::Down && sel_ + 1 < count) { ++sel_; scroll_ = true; return true; }
+  if (n == Nav::Up && sel_ > 0) { select(sel_ - 1); scroll_ = true; return true; }
+  if (n == Nav::Down && sel_ + 1 < count) { select(sel_ + 1); scroll_ = true; return true; }
   if (n == Nav::Up) return true;   // the top of the list keeps the cursor
   if (n == Nav::Right || n == Nav::Accept) return true;
   return false;
@@ -358,7 +390,7 @@ bool ListPage::nav(Menu&, Nav n) {
 void ListPage::draw(Menu& menu, const PaneContext& ctx) {
   const Theme& t = menu.theme();
   const float s = ctx.scale;
-  if (cached_.empty() && items_) cached_ = items_();
+  if (cached_.empty() && items_) refresh();
   const int count = (int)cached_.size();
   if (sel_ >= count) sel_ = count > 0 ? count - 1 : 0;
   if (summary_) ImGui::TextUnformatted(summary_().c_str());
@@ -377,7 +409,7 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
     const float w = ImGui::GetContentRegionAvail().x;
     const ImVec2 b(a.x + w, a.y + row_h);
     ImGui::InvisibleButton("##item", ImVec2(w, row_h));
-    if (ImGui::IsItemClicked()) sel_ = i;
+    if (ImGui::IsItemClicked()) select(i);
     if (i == sel_ && scroll_) {
       ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
       scroll_ = false;

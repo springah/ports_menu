@@ -17,8 +17,11 @@ expect ticks-moved
 shot menu_over_running_game
 expect game-input 0
 # keys and buttons used inside the menu are the menu's
+key RightArrow
+expect focus pane:Display/window_size
 key DownArrow
 press down
+expect focus pane:Display/vsync
 expect game-input 0
 # Esc backs out to the list, a second Esc closes; neither reaches the game
 key Escape
@@ -88,6 +91,7 @@ mark
 frames 60
 expect ticks-same
 shot menu_over_paused_game
+nav right
 nav down
 expect paused yes
 expect log-count "game paused" 1
