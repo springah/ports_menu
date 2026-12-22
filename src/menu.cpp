@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <utility>
 
 #include "draw_util.h"
@@ -42,6 +43,7 @@ Menu::Menu(Model& model, Store* store, Hooks hooks, Theme theme)
 
 Menu::~Menu() {
   if (capture_ && capture_armed_ && capture_->cancel) capture_->cancel();
+  leave_page();
   if (paused_ && hooks_.set_paused) hooks_.set_paused(false);
 }
 
@@ -71,6 +73,17 @@ void Menu::add_action(std::string label, std::function<void()> run, std::string 
   e.run = std::move(run);
   e.confirm = std::move(confirm_text);
   entries_.push_back(std::move(e));
+}
+
+void Menu::leave_page() {
+  Page* const p = shown_;
+  shown_ = nullptr;
+  if (p) p->on_leave(*this);
+}
+void Menu::show_page() {
+  leave_page();
+  shown_ = current_page();
+  if (shown_) shown_->on_show(*this);
 }
 
 Page* Menu::current_page() const {
@@ -126,7 +139,7 @@ void Menu::open() {
   page_entry_ = entry_;
   start_session();
   zone_ = Zone::List;   // always from the left list, on the page entry it was last on
-  if (Page* p = current_page()) p->on_show(*this);
+  show_page();
 }
 
 bool Menu::open_at(const std::string& entry_label) {
@@ -135,6 +148,7 @@ bool Menu::open_at(const std::string& entry_label) {
     if (entries_[i].type == Entry::Type::Page && entries_[i].label == entry_label) to = i;
   if (to < 0) return false;
   cancel_capture();
+  leave_page();
   if (!direct_) {   // where a plain open goes back to, unless the player moves on from here
     direct_ = true;
     before_entry_ = entry_;
@@ -146,9 +160,14 @@ bool Menu::open_at(const std::string& entry_label) {
   if (!open_) start_session();
   log("at " + entry_label);
   zone_ = Zone::List;
-  if (Page* p = current_page()) p->on_show(*this);
+  show_page();
   enter_pane(false);
   return true;
+}
+
+bool Menu::has_page(const std::string& entry_label) const {
+  return std::any_of(entries_.begin(), entries_.end(),
+                     [&](const Entry& e) { return e.type == Entry::Type::Page && e.label == entry_label; });
 }
 
 void Menu::toggle_at(const std::string& entry_label) {
@@ -159,6 +178,8 @@ void Menu::toggle_at(const std::string& entry_label) {
 void Menu::close() {
   if (!open_) return;
   cancel_capture();
+  leave_page();
+  model_.settle_now();
   confirm_entry_ = -1;
   if (save_rule == SaveRule::OnClose && store_ && model_.unsaved()) {
     int n = 0;
@@ -172,6 +193,7 @@ void Menu::close() {
   }
   open_ = false;
   latch_ = true;
+  latched_for_ = 0.0f;
   for (auto& e : entries_) drop_sub_pages(e);
   if (direct_) {
     direct_ = false;
@@ -215,7 +237,7 @@ void Menu::push(std::unique_ptr<Page> page) {
   Entry& e = entries_[entry_];
   e.stack.push_back(std::move(page));
   Page* p = e.stack.back().get();
-  p->on_show(*this);
+  show_page();
   if (p->can_take_cursor(*this)) {
     zone_ = Zone::Pane;
     p->enter(*this, false);
@@ -226,24 +248,25 @@ void Menu::pop() {
   if (entry_ < 0 || entry_ >= (int)entries_.size()) return;
   Entry& e = entries_[entry_];
   if (e.stack.empty()) return;
+  leave_page();
   dropped_.push_back(std::move(e.stack.back()));
   e.stack.pop_back();
   log("page closed");
-  if (Page* p = current_page()) {
-    p->on_show(*this);
+  show_page();
+  if (Page* p = current_page())
     if (zone_ == Zone::Pane) p->enter(*this, false);
-  }
 }
 
 void Menu::select_entry(int i, bool keep_zone) {
   if (i < 0 || i >= (int)entries_.size()) return;
   if (i != entry_) {
+    leave_page();
     if (entry_ >= 0 && entry_ < (int)entries_.size()) drop_sub_pages(entries_[entry_]);
     entry_ = i;
     direct_ = false;   // the player went on from where open_at came in: remembered as usual from here
     if (entries_[i].type == Entry::Type::Page) page_entry_ = i;
     confirm_entry_ = -1;
-    if (Page* p = current_page()) p->on_show(*this);
+    show_page();
   }
   if (!keep_zone) return;
   if (zone_ == Zone::Pane) {
@@ -299,6 +322,8 @@ void Menu::begin_capture(const std::string& setting_id) {
   cancel_capture();
   capture_id_ = setting_id;
   capture_armed_ = false;   // the key that started it must be let go first
+  capture_unarmed_for_ = 0.0f;
+  std::fill(std::begin(capture_b_up_), std::end(capture_b_up_), false);
   status_.clear();          // what the last one was refused for
   log("waiting for a key for " + setting_id);
 }
@@ -308,6 +333,8 @@ void Menu::begin_capture(const std::string& label, const Capture& capture) {
   capture_ = std::make_shared<Capture>(capture);
   capture_label_ = label;
   capture_armed_ = false;   // begin() runs once the press that started it has been let go
+  capture_unarmed_for_ = 0.0f;
+  std::fill(std::begin(capture_b_up_), std::end(capture_b_up_), false);
   status_.clear();
   log("waiting for " + label);
 }
@@ -326,6 +353,7 @@ void Menu::poll_capture() {
   const Capture::Poll r = c->poll ? c->poll() : Capture::Poll::GaveUp;
   if (capture_ != c || r == Capture::Poll::Waiting) return;
   capture_.reset();
+  if (c->b_is_answer) after_answer_ = 2;
   if (r == Capture::Poll::Done) {
     log("detected " + capture_label_);
     return;
@@ -468,39 +496,60 @@ bool any_pad_button(const Pad& p) {
 
 void Menu::make_navs(const RawInput& in, float dt) {
   constexpr int kNavs = (int)Nav::Clear + 1;
-  bool held[kNavs] = {};
-  for (const Pad& p : in.pads) {
+  bool down[kSources][kNavs] = {};
+  bool (&keys)[kNavs] = down[0];
+  keys[(int)Nav::Up] = key(in, ImGuiKey_UpArrow);
+  keys[(int)Nav::Down] = key(in, ImGuiKey_DownArrow);
+  keys[(int)Nav::Left] = key(in, ImGuiKey_LeftArrow);
+  keys[(int)Nav::Right] = key(in, ImGuiKey_RightArrow);
+  keys[(int)Nav::Accept] = key(in, ImGuiKey_Enter) || key(in, ImGuiKey_KeypadEnter) || key(in, ImGuiKey_Space);
+  keys[(int)Nav::Back] = key(in, ImGuiKey_Escape) || key(in, ImGuiKey_Backspace);
+  keys[(int)Nav::PrevEntry] = key(in, ImGuiKey_PageUp);
+  keys[(int)Nav::NextEntry] = key(in, ImGuiKey_PageDown) || key(in, ImGuiKey_Tab);
+  keys[(int)Nav::Clear] = key(in, ImGuiKey_Delete);
+  for (int i = 0; i < 4; ++i) {
+    const Pad& p = in.pads[i];
     if (!p.connected) continue;
-    held[(int)Nav::Up] |= p.up || p.stick_y < -0.5f;
-    held[(int)Nav::Down] |= p.down || p.stick_y > 0.5f;
-    held[(int)Nav::Left] |= p.left || p.stick_x < -0.5f;
-    held[(int)Nav::Right] |= p.right || p.stick_x > 0.5f;
-    held[(int)Nav::Accept] |= p.a;
-    held[(int)Nav::Back] |= p.b;
-    held[(int)Nav::PrevEntry] |= p.lb;
-    held[(int)Nav::NextEntry] |= p.rb;
-    held[(int)Nav::Clear] |= p.x;
+    bool (&buttons)[kNavs] = down[1 + 2 * i];
+    buttons[(int)Nav::Up] = p.up;
+    buttons[(int)Nav::Down] = p.down;
+    buttons[(int)Nav::Left] = p.left;
+    buttons[(int)Nav::Right] = p.right;
+    buttons[(int)Nav::Accept] = p.a;
+    buttons[(int)Nav::Back] = p.b;
+    buttons[(int)Nav::PrevEntry] = p.lb;
+    buttons[(int)Nav::NextEntry] = p.rb;
+    buttons[(int)Nav::Clear] = p.x;
+    // One that is held back has to come well back, not only to tremble about the half way; or to stay below it for a quarter
+    // of a second, for a stick whose own rest is not in the middle.
+    const int s = 2 + 2 * i;
+    const auto stick = [&](Nav n, float push) {
+      float& below = below_half_way_[i][(int)n];
+      below = push > 0.5f || !held_back_[s][(int)n] ? 0.0f : below + std::min(dt, 0.1f);
+      down[s][(int)n] = push > 0.5f || (held_back_[s][(int)n] && push > 0.35f && below < 0.25f);
+    };
+    stick(Nav::Up, -p.stick_y);
+    stick(Nav::Down, p.stick_y);
+    stick(Nav::Left, -p.stick_x);
+    stick(Nav::Right, p.stick_x);
   }
-  held[(int)Nav::Up] |= key(in, ImGuiKey_UpArrow);
-  held[(int)Nav::Down] |= key(in, ImGuiKey_DownArrow);
-  held[(int)Nav::Left] |= key(in, ImGuiKey_LeftArrow);
-  held[(int)Nav::Right] |= key(in, ImGuiKey_RightArrow);
-  held[(int)Nav::Accept] |= key(in, ImGuiKey_Enter) || key(in, ImGuiKey_KeypadEnter) || key(in, ImGuiKey_Space);
-  held[(int)Nav::Back] |= key(in, ImGuiKey_Escape) || key(in, ImGuiKey_Backspace);
-  held[(int)Nav::PrevEntry] |= key(in, ImGuiKey_PageUp);
-  held[(int)Nav::NextEntry] |= key(in, ImGuiKey_PageDown) || key(in, ImGuiKey_Tab);
-  held[(int)Nav::Clear] |= key(in, ImGuiKey_Delete);
 
+  // What a source holds while a row waits, while the menu is closed or as it opens does nothing, until that source has let it
+  // go. All that counts is one press, whichever sources it is on.
   const bool emit = open_ && !opened_this_frame_ && !just_opened_ && !suppress_navs_;
+  bool held[kNavs] = {};
+  for (int s = 0; s < kSources; ++s)
+    for (int i = 0; i < kNavs; ++i) {
+      bool& back = held_back_[s][i];
+      back = down[s][i] && (back || !emit);
+      held[i] |= down[s][i] && !back;
+    }
+
   for (int i = 0; i < kNavs; ++i) {
     const bool was = was_down_[i];
     was_down_[i] = held[i];
     if (!held[i]) {
       repeat_[i] = 0.0f;
-      continue;
-    }
-    if (suppress_navs_) {   // held while a row waited: no repeat either, until it is let go
-      repeat_[i] = -1.0e6f;
       continue;
     }
     bool fire = !was;
@@ -511,7 +560,7 @@ void Menu::make_navs(const RawInput& in, float dt) {
       if (repeat_[i] >= first && (before < first || std::floor((repeat_[i] - first) / every) != std::floor((before - first) / every)))
         fire = true;
     }
-    if (fire && emit && !capturing()) {
+    if (fire && !capturing()) {
       nav_repeat_ = was;
       nav((Nav)i);
       nav_repeat_ = false;
@@ -522,6 +571,7 @@ void Menu::make_navs(const RawInput& in, float dt) {
 bool Menu::update_input(const RawInput& in, float dt) {
   opened_this_frame_ = false;
   dropped_.clear();
+  model_.settle(dt);
   const Shortcut& sc = shortcut();
   bool toggled = false;
 
@@ -566,20 +616,30 @@ bool Menu::update_input(const RawInput& in, float dt) {
 
   // a row that waits: for a key-binding row the first key pressed after every key was let go; a capture row asks the
   // host, once what chose the row (a key, A, the mouse) was let go
-  suppress_navs_ = capturing();
+  suppress_navs_ = capturing() || after_answer_ > 0;
+  if (after_answer_ > 0) --after_answer_;
   if (capturing()) {
-    bool pad_a = false, pad_b = false;
-    for (const Pad& p : in.pads) {
+    bool pad_a = false, pad_b = false, b_pressed = false;
+    for (int i = 0; i < 4; ++i) {
+      const Pad& p = in.pads[i];
+      const bool b = p.connected && p.b;
       pad_a |= p.connected && p.a;
-      pad_b |= p.connected && p.b;
+      pad_b |= b;
+      b_pressed |= b && capture_b_up_[i];
+      capture_b_up_[i] |= !b;
     }
     if (!capture_armed_) {
-      if (!any_keyboard_key(in) && !pad_b && !(capture_ && (pad_a || in.mouse_down))) {
+      // (a pad button that stays down for ever, a lever that is a button say, holds up a row for a second and no longer)
+      capture_unarmed_for_ += dt;
+      const bool pad_held = capture_unarmed_for_ < 1.0f && (capture_ ? pad_a || pad_b : pad_b);
+      if (key(in, ImGuiKey_Escape)) {
+        cancel_capture();
+      } else if (!any_keyboard_key(in) && !pad_held && !(capture_ && in.mouse_down)) {
         capture_armed_ = true;
         if (const auto c = capture_)
           if (c->begin) c->begin();
       }
-    } else if (key(in, ImGuiKey_Escape) || pad_b) {
+    } else if (key(in, ImGuiKey_Escape) || (b_pressed && !(capture_ && capture_->b_is_answer))) {
       cancel_capture();
     } else if (capture_) {
       poll_capture();
@@ -608,7 +668,8 @@ bool Menu::update_input(const RawInput& in, float dt) {
   // after closing, the game gets nothing until every key and button that was down is up
   bool anything = in.mouse_down || any_keyboard_key(in);
   for (const Pad& p : in.pads) anything |= p.connected && any_pad_button(p);
-  if (latch_ && !open_ && !anything) latch_ = false;
+  latched_for_ = latch_ && !open_ ? latched_for_ + dt : 0.0f;
+  if (latch_ && !open_ && (!anything || (latch_seconds > 0.0f && latched_for_ > latch_seconds))) latch_ = false;
   return owns_input();
 }
 
@@ -650,11 +711,13 @@ void Menu::draw_menu(const Frame& f) {
   constexpr int kColours = 9, kVars = 9;
 
   const float margin = t.margin * s;
-  const float w = std::min(t.width * s, f.display.x - 2.0f * margin);
+  // (a minimised window may say it is 0 wide)
+  const float w = std::max(std::min(t.width * s, f.display.x - 2.0f * margin), 1.0f);
   // on end the window is narrower than the theme asks for: it gets as much higher, the label column gives way with it, the
   // left list (its words do not get shorter) half as much
   const float narrow = t.width > 0.0f ? w / (t.width * s) : 1.0f, end = on_end(f.display);
-  const float h = std::min(t.max_height * s * (1.0f + (1.0f / narrow - 1.0f) * end), f.display.y - 2.0f * margin);
+  const float h =
+      std::max(std::min(t.max_height * s * (1.0f + (1.0f / narrow - 1.0f) * end), f.display.y - 2.0f * margin), 1.0f);
   const float columns = 1.0f + (narrow - 1.0f) * end, list_part = 1.0f + (std::sqrt(narrow) - 1.0f) * end;
   ImGui::SetNextWindowPos(ImVec2(f.display.x * 0.5f, f.display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
@@ -690,7 +753,10 @@ void Menu::draw_menu(const Frame& f) {
           select_entry(i, false);
           zone_ = Zone::List;
         } else {
-          if (i != entry_) direct_ = false;
+          if (i != entry_) {
+            direct_ = false;
+            leave_page();
+          }
           entry_ = i;
           zone_ = Zone::List;
           nav(Nav::Accept);
@@ -792,7 +858,7 @@ void Menu::draw_notices(const Frame& f) {
   }
   notices_.erase(std::remove_if(notices_.begin(), notices_.end(), [&](const NoticeItem& n) { return n.t0 >= 0.0 && now_ - n.t0 >= n.seconds; }),
                  notices_.end());
-  const float edge = 12.0f * s, width = std::min(t.notice_width * s, f.display.x - 2.0f * edge);
+  const float edge = 12.0f * s, width = std::max(std::min(t.notice_width * s, f.display.x - 2.0f * edge), 1.0f);
   const bool bottom = notice_at == NoticeAt::BottomLeft || notice_at == NoticeAt::BottomRight;
   const bool left = notice_at == NoticeAt::TopLeft || notice_at == NoticeAt::BottomLeft;
   const bool right = notice_at == NoticeAt::TopRight || notice_at == NoticeAt::BottomRight;

@@ -28,7 +28,8 @@
 //     where the player was before, unless the player went to another entry during that visit.
 //   - Loading never writes. The file is written only when a value was changed from the one that was loaded: a value
 //     the library reads in its own form ("yes" as true, a slider off its step, an unusable value) stays in the file
-//     as it is until then.
+//     as it is until then. (A slider off its step shows the nearest one. Once the player has moved it, what the row
+//     shows is what is applied and written, also when it is that nearest step; Undo puts back the value of the file.)
 //
 // A host's second key (optional): on its press call menu.toggle_at("Achievements") before that frame's
 // update_input(), and not while menu.capturing() (the key is then the answer to the waiting row).
@@ -51,8 +52,17 @@
 //   update_input() is the only way the shortcut reaches the menu, and its answer is the only thing a host asks.
 //   true means: this frame's keyboard, pad and mouse belong to the menu, the game gets a neutral pad, no keys and
 //   no mouse. It is true while the menu is open, on the frame the shortcut opened it, and after it closed until
-//   every key and button that was down at that moment has been let go (so neither the shortcut press nor the B /
-//   Esc that closed the menu reaches the game).
+//   nothing of what the menu can be driven with is held any more (so neither the shortcut press nor the B / Esc that
+//   closed the menu reaches the game): the keys, the mouse buttons, and in RawInput the pads' buttons, D-pad and left
+//   stick (past half way). Menu::latch_seconds can put an end to that wait.
+//   The triggers, the right stick and whatever else a host has (pedals, paddles) are not in RawInput and hold up
+//   nothing: the menu has no use for them, so none of them can be a press that was meant for the menu, and a player who
+//   closes it with the accelerator down wants to drive on. A host that sees it otherwise keeps them back itself.
+//   What was held before the menu opened, or as it opened, does not navigate: it has to be let go and pressed again. That
+//   goes for each source by itself (the keyboard, and of each pad the stick and the rest): a stick that never comes back to
+//   its middle, or a lever left on a button, does not navigate and does not stand in the way of another source. What a host
+//   merges into one Pad is one source: where a wheel's buttons and a gamepad's arrive as the same pad, a lever left on B
+//   takes that gamepad's B with it. Esc, the shortcut and the mouse still work.
 #pragma once
 
 #include <cstdint>
@@ -148,6 +158,18 @@ struct Setting {
   // settings with different scopes are never in use at the same time, so they may hold the same key. Empty (the
   // default) = everywhere: such a key is shared with no other setting.
   std::string key_scope;
+
+  // For a When::Now setting whose change does not always act at once, such as a device that switches off at once but on
+  // only at the next start: asked with the present value, every frame the row is shown, whether that value still waits
+  // for the next start. While it answers true the row has the star and the note of a NextStart setting; `apply` runs on
+  // every change either way. Null = never.
+  std::function<bool(const std::string& value)> waits;
+
+  // Seconds a new value must stand before `apply` gets it, for a change that is no pleasure to go through one by one on
+  // the way to the wanted value (the size of the window, say). The row shows the new value at once; the values passed on
+  // the way are never applied, nor is one that comes back to what is in force. Undo, and closing the menu, do not wait.
+  // 0 (the default) = at once. Menu::update_input counts the time (Model::settle, for a host without a Menu).
+  float settle = 0.0f;
 };
 bool may_share_key(const Setting& a, const Setting& b);   // both have a scope, and not the same one
 
@@ -174,8 +196,11 @@ class Store {
 // when there is none, under the comment the file starts with.
 // Section and key names compare without case. Written through a temporary file and a rename. A UTF-8 byte order mark at
 // the start of the file is skipped when reading and stays where it was; a file without one gets none.
+// The template is for a file that does not exist yet. One that is there but cannot be read in full is never written over:
+// write() fails and says so.
 class IniFile final : public Store {
  public:
+  // The path is UTF-8, on Windows too.
   explicit IniFile(std::string path, std::string template_text = std::string());
   bool read(const std::string& section, const std::string& key, std::string& value) override;
   bool write(const std::vector<Change>& changes, std::string* why) override;
@@ -203,7 +228,8 @@ class CallbackStore final : public Store {
 
 class Model {
  public:
-  Setting& add(Setting s);                       // before load()
+  // Before load(). The Setting stays where it is as long as the Model lives; its `help` may be changed at any time.
+  Setting& add(Setting s);
   const Setting* find(const std::string& id) const;
   const std::vector<std::unique_ptr<Setting>>& settings() const { return settings_; }
 
@@ -216,9 +242,12 @@ class Model {
   bool get_bool(const std::string& id) const;
   int get_int(const std::string& id) const;
 
-  // The new value, checked and put in its stored form; runs the setting's apply at once (When::Now). False when the
-  // value is not valid for the setting or is what it already was.
+  // The new value, checked and put in its stored form; runs the setting's apply at once (When::Now), or once it has
+  // settled (Setting::settle). False when the value is not valid for the setting or is what it already was.
   bool set(const std::string& id, const std::string& value);
+  // Time passes for the values that have not settled yet; settle_now applies them all. A Menu calls both.
+  void settle(float dt);
+  void settle_now();
   // The host changed this setting itself, outside the menu, and has stored it (a fullscreen key that is remembered at
   // once, say): takes the value without applying it, and with nothing to save or to undo for it. False when the value
   // is not valid for the setting.
@@ -235,6 +264,7 @@ class Model {
   const Setting* key_user(const std::string& key, const std::string& except_id = std::string()) const;
 
   // Back to the fallback, applying each value that changes. Part of the open menu's session: Undo puts them back.
+  // (A slider that only shows its fallback as the step nearest to what the store has gets it now.)
   bool reset(const std::string& id);                      // false when it was at its fallback already
   int reset_some(const std::vector<std::string>& ids);    // how many changed
   int reset_all();
@@ -247,15 +277,26 @@ class Model {
   // Writes the values that differ from what the store last had. Returns false on a write error (why says it).
   bool save(Store& store, int* written = nullptr, std::string* why = nullptr);
   bool unsaved() const;
-  // A NextStart setting whose value is not the one this run started with.
+  // A NextStart setting whose value is not the one this run started with, or one whose Setting::waits says so.
   bool waits_for_restart(const std::string& id) const;
 
  private:
+  void take(const Setting& s, const std::string& v);   // the new value, already checked
+  void hand_over(const Setting& s, bool at_once);   // the present value to apply, now or when it has settled
+  void apply_settled(const Setting& s);
+  // A slider whose value in the store is not one of its steps: what the store has (`raw`), and the step it is shown as.
+  struct OffStep {
+    std::string raw, shown;
+    bool touched = false, touched_before = false;   // changed since it was loaded; ... when this session began
+  };
   Setting* find_mut(const std::string& id);
   bool usable(const Setting& s, const std::string& in, std::string& out) const;   // normalise, or a kept value
   void keep_if_unlisted(const Setting& s, const std::string& value);
   std::vector<std::unique_ptr<Setting>> settings_;
   std::map<std::string, std::string> value_, stored_, session_, started_;
+  std::map<std::string, OffStep> off_step_;
+  std::map<std::string, std::string> in_force_; // settings with a settle time: the value apply last had
+  std::map<std::string, float> settling_;         // ... and the seconds left for a new one
   std::map<std::string, std::vector<Choice>> unlisted_;   // per setting: the values kept beside its choices
 };
 
@@ -275,7 +316,8 @@ struct Icon {
 };
 
 // A row that waits for something only the host can detect: which axis moved, which button of some device was pressed.
-// It looks and works like a key row: A starts it, the menu's navigation is held while it waits, B or Esc cancels.
+// It looks and works like a key row: A starts it, the menu's navigation is held while it waits, B or Esc cancels (a press of
+// B: one that is down as the row is chosen, such as a lever that is that button, says nothing until it has been up).
 // The host does the detecting and keeps the value itself. A value that should follow Undo and the menu's save can be
 // kept in a Setting without a row of its own (see Setting::keep_unlisted).
 //   begin   the press that chose the row has been let go: start looking (take the rest position of the axes now)
@@ -292,6 +334,10 @@ struct Capture {
   std::function<void()> clear;                 // optional: pad X or Delete on the row (not while it waits)
   std::string clear_word = "clear";            // what the hint line calls that ("automatic")
   std::string prompt = "Press or turn it (B or Esc cancels)";   // shown in the row while it waits
+  // Pad B is an answer like any other, not a cancel: for a device whose buttons reach the menu as pad buttons too. Esc,
+  // a mouse click and closing the menu still cancel. The press that ended the wait is kept from the menu's navigation
+  // also when the pad shows it a frame later than the device. The host's `prompt` should not promise B then.
+  bool b_is_answer = false;
 };
 
 struct Row {
@@ -335,6 +381,14 @@ class Page {
   virtual std::string title() const = 0;
   // The page became the one shown (also each time the menu opens on it).
   virtual void on_show(Menu&) {}
+  // It is no longer the one shown: closed, covered by a sub page, another entry selected, the menu closed, or the Menu
+  // destroyed while open. Each on_show is followed by exactly one on_leave, before the next page's on_show. For what must
+  // not go on unseen, such as a test that runs. Calls `left`; it may change settings (they are saved), but must not open,
+  // close or push anything.
+  virtual void on_leave(Menu&) {
+    if (left) left();
+  }
+  std::function<void()> left;   // optional: the host's own, for the pages of the library (RowsPage, ListPage, AskPage)
   // A navigation event while the cursor is in this page. Return true when used. Unused events: Back and Left go to
   // the left list (Back pops a sub page first), Down at the bottom goes to the buttons.
   virtual bool nav(Menu& menu, Nav n) = 0;
@@ -550,6 +604,8 @@ class Menu {
   // Opens straight onto the page entry with this label, the cursor in its rows (in the list when it has none to take
   // it); an open menu goes there. False, and nothing happens, when no page entry has that label.
   bool open_at(const std::string& entry_label);
+  // Is there a page entry with this label, for open_at?
+  bool has_page(const std::string& entry_label) const;
   // For a host's second key: closes the menu when it is open on that entry, else open_at.
   void toggle_at(const std::string& entry_label);
 
@@ -586,6 +642,10 @@ class Menu {
   SaveRule save_rule = SaveRule::OnClose;
   NoticeAt notice_at = NoticeAt::TopCentre;   // may change at any time; notices that are up move there
   std::string footer_text;   // e.g. the version, at the right of the hint line
+  // The longest the game waits after a close for what is held to be let go (see "Input" at the top); 0 = for ever. For a
+  // host where a pad button can stay down for good (the lever of a gear shifter that is mapped to one), and that hides
+  // from its game, by itself, what is still held then.
+  float latch_seconds = 0.0f;
 
   // Where the cursor is (for tests and logs).
   enum class Zone { List, Pane, Buttons };
@@ -623,6 +683,8 @@ class Menu {
   };
   void start_session();
   void drop_sub_pages(Entry& e);
+  void show_page();              // current_page() is the one shown now: tells it, and the one before it
+  void leave_page();
   void select_entry(int i, bool keep_zone);
   void enter_pane(bool from_below);
   std::vector<Button> buttons();
@@ -646,6 +708,7 @@ class Menu {
   int before_entry_ = 0, before_page_entry_ = -1;   // entry_ and page_entry_ from before it: put back on close
   std::vector<std::unique_ptr<Page>> dropped_;      // closed sub pages, kept until the next update_input: a page may
                                                     // be closed by one of its own rows
+  Page* shown_ = nullptr;        // told on_show and not yet on_leave
   Zone zone_ = Zone::List;
   int button_ = 0;
   int confirm_entry_ = -1;
@@ -653,6 +716,9 @@ class Menu {
   std::shared_ptr<Capture> capture_;     // a capture row waits
   std::string capture_label_;
   bool capture_armed_ = false;           // what started the wait has been let go
+  float capture_unarmed_for_ = 0.0f;
+  bool capture_b_up_[4] = {};            // per pad: B has been up since the row was chosen, so that a press of it cancels
+  int after_answer_ = 0;                 // frames in which its answer may still show on the pad (Capture::b_is_answer)
   std::string status_;
   bool status_error_ = false;
   double status_until_ = 0.0;
@@ -660,6 +726,7 @@ class Menu {
   float scale_ = 1.0f;
   // input
   bool latch_ = false;          // closed, but something that was down at close is still down
+  float latched_for_ = 0.0f;
   bool opened_this_frame_ = false;
   bool just_opened_ = false;    // opened by the host since the last input: what is held now is not a navigation
   bool chord_armed_ = true;     // no chord button held since the last chord
@@ -668,6 +735,9 @@ class Menu {
   bool key_was_down_ = false, legacy_was_down_ = false;
   std::map<int, float> repeat_;  // per Nav: seconds held (for repeat)
   std::map<int, bool> was_down_;
+  static constexpr int kSources = 9;             // the keyboard; of each pad its buttons, and its stick
+  std::map<int, bool> held_back_[kSources];      // per Nav: was held when it could not navigate, and not let go since
+  std::map<int, float> below_half_way_[4];       // per pad and Nav: seconds a stick that is held back has been there
   bool nav_repeat_ = false;
   bool suppress_navs_ = false;   // a row waited this frame: what ended the wait is not also a navigation
 };

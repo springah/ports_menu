@@ -1,0 +1,43 @@
+# A direction that is held while the menu opens (a player steering through a corner) changes nothing until it is let go.
+size 1280 800
+open
+nav right
+nav down 4
+expect focus pane:Display/brightness
+close
+hold right
+frames 60
+key F4
+expect open yes
+wait 2
+expect focus list:Display
+expect value brightness 100
+expect log-count "set brightness" 0
+release right
+frames 2
+press right
+expect focus pane:Display/brightness
+press right
+expect value brightness 105
+nav left
+key F4
+expect open no
+# the same with Start+Back and with the stick clicks, held down
+hold down
+frames 60
+press start+back 5
+expect open yes
+wait 2
+expect focus list:Display
+press l3+r3 5
+expect open no
+wait 1
+press l3+r3 5
+expect open yes
+wait 2
+expect focus list:Display
+release down
+frames 2
+press down
+expect focus list:Sound
+close

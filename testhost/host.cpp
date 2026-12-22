@@ -17,7 +17,7 @@ std::vector<std::string> held_buttons(const RawInput& in) {
   for (const Pad& p : in.pads) {
     if (!p.connected) continue;
     const struct { bool down; const char* name; } all[] = {
-        {p.a, "A"},   {p.x, "X"},         {p.y, "Y"},       {p.lb, "LB"}, {p.rb, "RB"},     {p.start, "Start"}, {p.back, "Back"},
+        {p.a, "A"},   {p.b, "B"},         {p.x, "X"},        {p.y, "Y"},       {p.lb, "LB"}, {p.rb, "RB"},     {p.start, "Start"}, {p.back, "Back"},
         {p.l3, "L3"}, {p.r3, "R3"},       {p.up, "Up"},     {p.down, "Down"}, {p.left, "Left"}, {p.right, "Right"},
     };
     for (const auto& b : all)
@@ -116,6 +116,26 @@ Host::Host(const std::string& ini_path) {
        }});
   add({"skip_opening", "Skip the opening", "Kept at the top of the settings file, before any section.", Kind::Toggle, "false", {}, 0, 0, 1, "",
        When::Now, "", "skip_opening", nullptr});
+  // The Extra entry (`use_extras`); not stored
+  {
+    Setting s{"device", "Use the device", "Off acts at once. On waits for the next start once it has been off.", Kind::Toggle, "true", {}, 0, 0,
+              1, "", When::Now, "", "", [this](const std::string& v) {
+                applied["device"] = v;
+                device_gone |= v == "false";
+              }};
+    s.waits = [this](const std::string& v) { return v == "true" && device_gone; };
+    add(std::move(s));
+  }
+  {
+    Setting s{"canvas", "Canvas size", "Taken over once it has stood still for half a second.", Kind::Choice, "medium",
+              {C("small", "Small"), C("medium", "Medium"), C("large", "Large"), C("huge", "Huge")}, 0, 0, 1, "", When::Now, "", "", nullptr};
+    s.settle = 0.5f;
+    s.apply = [this](const std::string& v) {
+      applied["canvas"] = v;
+      log.push_back("canvas is now " + v);
+    };
+    add(std::move(s));
+  }
   // Updates
   add({"check_updates", "Check for a newer version at start", "", Kind::Toggle, "true", {}, 0, 0, 1, "", When::Now, "updates",
        "check_at_start", nullptr});
@@ -154,15 +174,17 @@ void Host::make_icons() {
   }
 }
 
-Capture Host::detect_pad_button() {
+Capture Host::detect_pad_button(bool b_too) {
   Capture c;
+  c.b_is_answer = b_too;
   c.begin = [this] {
     log.push_back("device: looking");
     pad_held_at_begin = pad_held;
     detect_since = time;
   };
-  c.poll = [this] {
+  c.poll = [this, b_too] {
     for (const auto& b : pad_held) {
+      if (b == "B" && !b_too) continue;
       if (std::find(pad_held_at_begin.begin(), pad_held_at_begin.end(), b) != pad_held_at_begin.end()) continue;
       model.set("action_button", b);
       return Capture::Poll::Done;
@@ -173,7 +195,7 @@ Capture Host::detect_pad_button() {
   c.cancel = [this] { log.push_back("device: stopped looking"); };
   c.clear = [this] { model.reset("action_button"); };
   c.clear_word = "automatic";
-  c.prompt = "Press a pad button (B or Esc cancels)";
+  c.prompt = b_too ? "Press a pad button (Esc cancels)" : "Press a pad button (B or Esc cancels)";
   return c;
 }
 
@@ -322,6 +344,29 @@ void Host::build_menu() {
         }),
     };
   });
+  if (use_extras) {
+    menu->add_category("Extra", [this] {
+      std::vector<Row> rows{Row::setting("device"), Row::setting("canvas"),
+                            Row::capturing("Any button", [this] { return model.shown("action_button"); }, detect_pad_button(true))};
+      rows.back().help = "As on Controls, but B is an answer like the others.";
+      rows.push_back(Row::open_page("Something that runs", [this] {   // stops when its page is left, however that happens
+        auto page = std::make_unique<RowsPage>("Something that runs", [this] {
+          return std::vector<Row>{
+              Row::action("Test", "Start", [this] { test_runs = true; }),
+              Row::text("State", [this] { return std::string(test_runs ? "running" : "stopped"); }, test_runs ? Tone::Marker : Tone::Dim),
+              Row::open_page("Another page", [] {
+                return std::make_unique<RowsPage>("Another page", [] { return std::vector<Row>{Row::action("Nothing", "Press", [] {})}; });
+              })};
+        });
+        page->left = [this] {
+          log.push_back(test_runs ? "page left: the test is stopped" : "page left");
+          test_runs = false;
+        };
+        return page;
+      }));
+      return rows;
+    });
+  }
   menu->add_action("Quit", [this] { quit = true; }, "Quit? A again to quit");
 }
 

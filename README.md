@@ -63,8 +63,24 @@ More that a host can use:
   with `Hooks::key_name`, which can also turn a key down.
 - **Capture rows** (`Row::capturing`). A row that waits for something only the host can detect, such as an axis or a
   button of a wheel: the host gives functions to begin, to poll each frame and to cancel, and keeps the value itself.
+  With `Capture::b_is_answer` pad B is an answer too, for a device whose buttons also arrive as pad buttons; Esc still
+  cancels.
+- **At once one way, next start the other.** `Setting::waits` is asked whether the present value still waits for the next
+  start (a device that switches off at once but on only then). The row has the star and the note only while it does.
+- **Values that settle.** `Setting::settle` holds `apply` back until a new value has stood for that many seconds, so that
+  stepping through window sizes resizes the window once. Undo, and closing the menu, do not wait.
+- **A page is left.** `Page::on_leave`, or the page's `left` function: once for every time it was shown, whichever way the
+  player went, for example to stop something the page started.
+- **After a close** the game gets its input back once nothing that could drive the menu is held any more. A device with a
+  pad button that can stay down for good, such as a gear lever, needs `Menu::latch_seconds`, an end to that wait. What
+  was held before the menu opened does not navigate in it until it has been let go; each source is judged by itself, so
+  a stick that never comes back to its middle, or a lever left on B, does nothing and does not stop another source.
+  Devices that a host merges into one `Pad` are one source, though. The ReXGlue SDK puts a wheel's buttons into player
+  1's pad: with the lever left on B, player 1's gamepad has no B either (Esc, the shortcut and the mouse still work).
 - **Keys before any section.** A `Setting` with an empty `section` lives at the top of the ini file. One with an
   empty `key` is not stored at all.
+- **The file.** `IniFile` takes a UTF-8 path, on Windows too, and never replaces a file that is there but could not be
+  read in full: the save fails and says so.
 - **Typed values.** `Setting::keep_unlisted` keeps a value that is not among the choices as one more choice at the
   end, if the host's `accept_unlisted` (optional) agrees.
 - **Changed elsewhere.** `Model::adopt` takes a value the host changed and stored itself, such as a fullscreen key's:
@@ -93,6 +109,47 @@ pmenu::Row::open_page("Reset all settings", [&] {
 });
 ```
 
+## Games on the ReXGlue SDK
+
+The folder `rexglue/` is a second, optional library, `ports_menu_rexglue`, for games built on that SDK. It has what such
+games need around the menu and would otherwise each keep a copy of. The first library does not know of it, and a game that
+is not on the SDK never builds it.
+
+| Header (`ports_menu_rexglue/`) | What it has |
+|---|---|
+| `overlay_menu.h` | `OverlayMenu`: the menu's life on the SDK's ImGui overlay, the input claim, the achievements requests, the unlock notice, saving before the game ends. Start here: its top says who calls what, and when |
+| `cvar_settings.h` | settings over the SDK's cvars, and a store that changes the port's ini file in place |
+| `keys_page.h` | the keyboard keys page over the `keybind_*` cvars, and the SDK's names for keys |
+| `achievements_page.h` | the list the SDK's AchievementManager keeps |
+| `updates_page.h` | "Check now" and what follows; how to ask, install and open a page is the host's |
+| `window_size.h` | a window size that works on the running game |
+| `input_reader.h` | keyboard, mouse and pads as the menu reads them, and the test script |
+| `ini_edit.h` | one key of an ini file changed in place, by the rules the ports read theirs with |
+
+How a second game takes it:
+
+1. In its CMake file, after the SDK has been added: set `PMENU_IMGUI_TARGET` (the SDK's `imgui`) and
+   `PMENU_REXGLUE_TARGETS` (`rex::runtime`), `add_subdirectory` this folder, link `ports_menu_rexglue` and, as before, the
+   SDK (on Linux this library takes only its headers, so that it does not bring a second SDL into the game).
+2. Its own code: the table of settings (label, values, default, ini key, what a change does), which rows are on which page,
+   the rows of the keys page, and the words that name the game.
+3. An `OverlayHost`: window, drawer, input system, baked fonts, how to quit, how to run something later on the UI thread.
+4. From its renderer: a hook before each overlay draw (`Frame`), one outside the overlay's pass where textures may be made
+   (`PrepareOverlay`), a way to run something while it draws nothing (`between_draws`), and its size in pixels. For live
+   window sizes and V-Sync it has to follow a resize and a changed present mode between two pictures.
+5. `InputClaimed()` in the SDK's gamepad and keyboard claims, so that the game gets nothing while the menu is open.
+6. The name of its test switch (`SetScriptVariable`).
+
+A menu without an achievements page is fine: the game's own request is then turned down at once. Other dialogs may be on
+the same drawer; they hear nothing of the window only while the menu is open (`OverlayHost::drawer_z_order`, if the
+drawer was not made with 64), and one that comes up during a notice perhaps not before the notice has gone. Should the
+menu not get onto the screen for about a second, it closes again and says so in the log, so it never holds the game's
+input unseen. `PMENU_TEST_SLOW_DRAW=<ms>` in the environment makes every present that much longer, to see all this on a
+fast machine: 100 is a slow picture, 600 one the menu gives up on.
+
+It needs an SDK with `InputSystem::SetKeyboardClaimedCallback` and `InputSystem::GetRawState`, and a C++23 compiler, as the
+SDK does.
+
 ## Building
 
 The library compiles against the host's Dear ImGui 1.92.x: its folder (`PMENU_IMGUI_DIR`), or, in a game's own CMake
@@ -117,11 +174,16 @@ Linux:
     pmenu_host --window                                                an SDL3 window (built with PMENU_SDL3_DIR)
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
-needs no GPU and sends nothing to any window. `ctest` in the build folder runs the unit tests and every script.
+needs no GPU and sends nothing to any window. `ctest` in the build folder runs the unit tests and every script. (Of
+`rexglue/` only the ini editing is tested here; the rest needs the SDK and has been tried in the two games that use it:
+by script, on Windows, and one of them on Linux with a software renderer. Never by hand, with a real pad or wheel, or on
+a Steam Deck.)
 Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|right|a|b|lb|rb|x> [n]`,
 `press <pad buttons> [frames]`, `hold` / `release`, `key <ImGui key name> [frames]`, `frames`, `wait`, `notice`,
 `icons on|off`, `rule`, `legacy-key`, `pause-hook on|off` (builds the menu again with or without the pause hook; the
-default is off, the stand-in game running on behind the menu), `mark` (remembers the tick and the settings file),
+default is off, the stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
+"Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
+the window mode has it, a script starts without), `mark` (remembers the tick and the settings file),
 `shot <name>`, and `expect` (open, paused, owns, quit, value, shown, applied, focus, waiting, status, ticks-same,
 ticks-moved, game-input, ini, file-has, file-same, log, log-count).
 

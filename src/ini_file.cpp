@@ -11,7 +11,11 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <share.h>
 #include <windows.h>
+#else
+#include <cerrno>
+#include <sys/stat.h>
 #endif
 
 namespace pmenu {
@@ -65,38 +69,69 @@ bool key_of(const std::string& line, std::string& key, size_t& eq_pos) {
   eq_pos = eq;
   return !key.empty();
 }
+// Paths are UTF-8. Windows' narrow file calls take the system's own code page instead, so its wide ones are used. (A path
+// that is not UTF-8 at all is taken to be in that code page, as it was before.)
+#ifdef _WIN32
+std::wstring wide(const std::string& s) {
+  UINT page = CP_UTF8;
+  int n = MultiByteToWideChar(page, MB_ERR_INVALID_CHARS, s.c_str(), (int)s.size(), nullptr, 0);
+  if (n <= 0) n = MultiByteToWideChar(page = CP_ACP, 0, s.c_str(), (int)s.size(), nullptr, 0);
+  std::wstring w((size_t)(n > 0 ? n : 0), L'\0');
+  if (n > 0) MultiByteToWideChar(page, 0, s.c_str(), (int)s.size(), &w[0], n);
+  return w;
+}
+#endif
+FILE* open_file(const std::string& p, bool writing) {
+#ifdef _WIN32
+  return _wfsopen(wide(p).c_str(), writing ? L"wb" : L"rb", _SH_DENYNO);
+#else
+  return std::fopen(p.c_str(), writing ? "wb" : "rb");
+#endif
+}
+void remove_file(const std::string& p) {
+#ifdef _WIN32
+  DeleteFileW(wide(p).c_str());
+#else
+  std::remove(p.c_str());
+#endif
+}
+bool is_missing(const std::string& p) {   // nothing has this name: neither a file nor anything else
+#ifdef _WIN32
+  if (GetFileAttributesW(wide(p).c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+  const DWORD why = GetLastError();
+  return why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND;
+#else
+  struct stat st;
+  return stat(p.c_str(), &st) != 0 && (errno == ENOENT || errno == ENOTDIR);
+#endif
+}
+
+// The whole of the file, or false.
 bool read_file(const std::string& p, std::string& out) {
-  FILE* f = std::fopen(p.c_str(), "rb");
+  out.clear();
+  FILE* f = open_file(p, false);
   if (!f) return false;
   char buf[4096];
   size_t n;
-  out.clear();
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+  bool ok = std::ferror(f) == 0;
+  ok = std::fseek(f, 0, SEEK_END) == 0 && std::ftell(f) == (long)out.size() && ok;
   std::fclose(f);
-  return true;
+  return ok;
 }
 bool write_file_atomic(const std::string& p, const std::string& data) {
   const std::string tmp = p + ".tmp";
-  FILE* f = std::fopen(tmp.c_str(), "wb");
+  FILE* f = open_file(tmp, true);
   if (!f) return false;
   bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
   ok = (std::fclose(f) == 0) && ok;
-  if (!ok) {
-    std::remove(tmp.c_str());
-    return false;
-  }
 #ifdef _WIN32
-  if (!MoveFileExA(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-    std::remove(tmp.c_str());
-    return false;
-  }
+  ok = ok && MoveFileExW(wide(tmp).c_str(), wide(p).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 #else
-  if (std::rename(tmp.c_str(), p.c_str()) != 0) {
-    std::remove(tmp.c_str());
-    return false;
-  }
+  ok = ok && std::rename(tmp.c_str(), p.c_str()) == 0;
 #endif
-  return true;
+  if (!ok) remove_file(tmp);
+  return ok;
 }
 
 }  // namespace
@@ -195,7 +230,14 @@ bool IniFile::read(const std::string& section, const std::string& key, std::stri
 bool IniFile::write(const std::vector<Change>& changes, std::string* why) {
   if (changes.empty()) return true;
   std::string text;
-  if (!read_file(path_, text)) text = template_;   // no file yet: start from the game's template (may be empty)
+  if (!read_file(path_, text)) {
+    // A file that is there and cannot be read, now or in full, must not be replaced by one that holds these keys alone.
+    if (!is_missing(path_)) {
+      if (why) *why = "Could not read " + path_;
+      return false;
+    }
+    text = template_;   // no file yet: start from the game's template (may be empty)
+  }
   for (const auto& c : changes) set(text, c.section, c.key, c.value);
   if (!write_file_atomic(path_, text)) {
     if (why) *why = "Could not write " + path_;

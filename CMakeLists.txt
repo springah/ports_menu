@@ -43,6 +43,13 @@ else()
   target_include_directories(ports_menu PUBLIC "${PMENU_IMGUI_DIR}")
 endif()
 
+# The second, optional part: for games on the ReXGlue SDK. Such a game names the SDK's target(s) here, which have to exist
+# already; everyone else leaves it empty and nothing of rexglue/ is built.
+set(PMENU_REXGLUE_TARGETS "" CACHE STRING "The CMake target(s) of the ReXGlue SDK: builds ports_menu_rexglue as well")
+if(PMENU_REXGLUE_TARGETS)
+  add_subdirectory(rexglue)
+endif()
+
 if(PMENU_BUILD_TESTHOST)
   add_library(pmenu_imgui STATIC
     "${PMENU_IMGUI_DIR}/imgui.cpp"
@@ -53,6 +60,9 @@ if(PMENU_BUILD_TESTHOST)
 
   add_executable(pmenu_unit_tests tests/unit_tests.cpp)
   target_link_libraries(pmenu_unit_tests PRIVATE ports_menu pmenu_imgui)
+  # of rexglue/ the one file that needs nothing of the SDK
+  add_executable(pmenu_ini_edit_tests tests/ini_edit_tests.cpp rexglue/src/ini_edit.cpp)
+  target_include_directories(pmenu_ini_edit_tests PRIVATE rexglue/include)
 
   set(host_sources testhost/main.cpp testhost/host.cpp testhost/soft_raster.cpp)
   if(PMENU_SDL3_DIR)
@@ -78,6 +88,7 @@ if(PMENU_BUILD_TESTHOST)
 
   enable_testing()
   add_test(NAME unit COMMAND pmenu_unit_tests)
+  add_test(NAME ini_edit COMMAND pmenu_ini_edit_tests)
   file(GLOB host_scripts "${CMAKE_CURRENT_SOURCE_DIR}/testhost/scripts/*.txt")
   foreach(s ${host_scripts})
     get_filename_component(name "${s}" NAME_WE)

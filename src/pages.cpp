@@ -241,11 +241,12 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
   constexpr int kMinHelp = 2, kMaxHelp = 6;
   const float fs = ImGui::GetFontSize();
   const float help_w = ImGui::GetContentRegionAvail().x;
-  bool any_next_start = false;
+  bool any_next_start = false;   // the line about the star has its place, also while no row has one (Setting::waits)
+  bool any_star = false;
   int help_lines = kMinHelp;
   for (const auto& r : cached_) {
     const Setting* st = r.type == Row::Type::Setting ? m.find(r.setting_id) : nullptr;
-    const bool next_start = st && st->when == When::NextStart;
+    const bool next_start = st && (st->when == When::NextStart || st->waits);
     any_next_start |= next_start;
     const std::string text = (next_start ? kNextStart : "") + (st ? st->help : r.help);
     help_lines = std::max(help_lines, (int)(ImGui::CalcTextSize(text.c_str(), nullptr, false, help_w).y / fs + 0.5f));
@@ -276,8 +277,9 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     const ImVec2 b(a.x + w, a.y + row_h);
     ImGui::InvisibleButton("##row", ImVec2(w, row_h), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const bool hovered = ImGui::IsItemHovered();
-    const bool click_l = ImGui::IsItemClicked(ImGuiMouseButton_Left), click_r = ImGui::IsItemClicked(ImGuiMouseButton_Right);
+    bool click_l = ImGui::IsItemClicked(ImGuiMouseButton_Left), click_r = ImGui::IsItemClicked(ImGuiMouseButton_Right);
     if (click_l || click_r) menu.cancel_capture();   // a click while a row waits ends the wait first
+    if (!enabled) click_l = click_r = false;
     if (is_cursor && scroll_to_cursor_) {
       ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
       scroll_to_cursor_ = false;
@@ -292,7 +294,8 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     const ImU32 label_col = col(enabled && !to_read ? t.text : t.dim);
     const float pad = 8.0f * s;
     detail::text_in(dl, ImVec2(a.x + pad, a.y), ImVec2(a.x + label_w - pad, b.y), label_col, label.c_str());
-    if (st && st->when == When::NextStart) {
+    if (st && (st->when == When::NextStart || m.waits_for_restart(st->id))) {
+      any_star = true;
       const float lw = std::min(ImGui::CalcTextSize(label.c_str()).x, label_w - 2 * pad);
       dl->AddText(ImVec2(a.x + pad + lw + 3.0f * s, a.y + (row_h - fs) * 0.5f), col(t.marker), "*");
     }
@@ -340,7 +343,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
           const float f = st->max > st->min ? float(m.get_int(st->id) - st->min) / float(st->max - st->min) : 0.0f;
           dl->AddRectFilled(va, ImVec2(va.x + (vb.x - va.x) * f, vb.y), col(t.accent, 0.55f), fr);
           detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), txt, m.shown(st->id).c_str(), 0.5f);
-          if ((click_l || (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))) && ImGui::GetIO().MousePos.x >= va.x) {
+          if ((click_l || (enabled && hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))) && ImGui::GetIO().MousePos.x >= va.x) {
             put_cursor(i);
             const float k = std::clamp((ImGui::GetIO().MousePos.x - va.x) / (vb.x - va.x), 0.0f, 1.0f);
             if (m.set(st->id, std::to_string(st->min + (int)((st->max - st->min) * k + 0.5f)))) menu.log("set " + st->id + " = " + m.get(st->id));
@@ -416,7 +419,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
   ImGui::PopTextWrapPos();
   ImGui::PopStyleColor();
   ImGui::PopClipRect();
-  if (any_next_start) {
+  if (any_star) {
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - line);
     ImGui::TextColored(t.marker, "*");
     ImGui::SameLine();

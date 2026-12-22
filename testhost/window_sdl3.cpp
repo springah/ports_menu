@@ -41,6 +41,7 @@ int run_window(const std::string& font_path, const std::string& ini_path) {
   ImGui_ImplSDLRenderer3_Init(renderer);
 
   testhost::Host host(ini_path);
+  host.use_extras = true;
   host.build_menu();   // no icons in the window mode: the list shows that it works without them
   host.use_icons = false;
 

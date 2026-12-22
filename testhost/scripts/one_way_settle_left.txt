@@ -1,0 +1,112 @@
+# A switch that acts at once one way and waits the other, a value that settles before it is applied, a page that is told
+# when it is left, and a row that takes B as an answer.
+size 1280 800
+extras on
+open
+nav down 6
+expect focus list:Extra
+nav right
+expect focus pane:Extra/device
+# off acts at once, without the star; on again waits, with the star and the note, and is applied all the same
+shot switch_acts_at_once
+nav a
+expect applied device false
+shot switched_off
+nav a
+expect applied device true
+shot switch_waits
+nav down
+nav a
+nav up
+# four steps on the way, one value applied: the one that stood
+nav down
+expect value canvas large
+nav right
+expect value canvas huge
+nav left 3
+expect value canvas small
+expect log-count "canvas is now" 0
+frames 20
+expect log-count "canvas is now" 0
+frames 20
+expect applied canvas small
+expect log-count "canvas is now" 1
+# there and back again within the time: nothing to apply
+nav right
+nav left
+wait 1
+expect log-count "canvas is now" 1
+# closing does not wait, nor does Undo
+nav right 2
+expect value canvas large
+close
+expect applied canvas large
+expect log-count "canvas is now" 2
+open
+nav right
+nav left
+nav right
+nav left
+wait 1
+expect log-count "canvas is now" 3
+expect applied canvas medium
+nav b
+nav down
+nav down
+expect focus buttons:Close
+nav right
+nav a
+expect status "Changes undone."
+expect applied canvas large
+expect log-count "canvas is now" 4
+wait 1
+expect log-count "canvas is now" 4
+# B is the answer, and nothing else: the page stays
+open-at Extra
+nav down
+expect focus "pane:Extra/Any button"
+nav a
+frames 2
+expect waiting yes
+press b 30
+expect waiting no
+expect value action_button B
+expect focus "pane:Extra/Any button"
+expect log-count "device: stopped looking" 0
+# Esc still cancels
+nav a
+frames 2
+shot waiting_for_any_button
+key Escape
+expect waiting no
+expect value action_button B
+expect log-count "device: stopped looking" 1
+expect focus "pane:Extra/Any button"
+# the page that is left: covered by a sub page, closed with B, by LB, by closing the menu
+nav down
+nav a
+nav a
+expect log-count "page left" 0
+nav down
+nav a
+expect focus "pane:Another page/Nothing"
+expect log-count "page left: the test is stopped" 1
+nav b
+expect focus "pane:Something that runs/Another page"
+nav up
+nav a
+nav b
+expect focus "pane:Extra/Something that runs"
+expect log-count "page left: the test is stopped" 2
+nav a
+nav a
+press lb
+expect log-count "page left: the test is stopped" 3
+expect focus pane:Debug/log_level
+press rb
+expect focus "pane:Extra/Something that runs"
+nav a
+nav a
+close
+expect log-count "page left: the test is stopped" 4
+expect log-count "page left" 4

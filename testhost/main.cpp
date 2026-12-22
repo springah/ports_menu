@@ -222,6 +222,11 @@ struct Runner {
       host->pause_hook = yes(1) || arg(1) == "on";
       host->build_menu();
       frames(1);
+    } else if (c == "extras") {   // extras on|off: the menu is built again with or without the Extra entry
+      if (host->menu->is_open()) host->menu->close();
+      host->use_extras = yes(1) || arg(1) == "on";
+      host->build_menu();
+      frames(1);
     } else if (c == "rule") {
       host->menu->save_rule = arg(1) == "savebutton" ? pmenu::SaveRule::SaveButton : pmenu::SaveRule::OnClose;
     } else if (c == "shot") {

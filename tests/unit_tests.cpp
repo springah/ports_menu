@@ -2,6 +2,7 @@
 // drawn; no window, no picture.
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -1408,6 +1409,634 @@ static void test_notice_places() {
   CHECK((shown == std::vector<std::string>{"1/b", "2/b", "3/b", "4/b", "5/"}));
 }
 
+// Setting::waits: the star follows the host's answer, apply runs both ways.
+static void test_waits() {
+  std::string applied;
+  bool gone = false;
+  Model m;
+  Setting s{"d", "Device", "", Kind::Toggle, "true"};
+  s.apply = [&](const std::string& v) {
+    applied += v + ";";
+    gone |= v == "false";
+  };
+  s.waits = [&](const std::string& v) { return v == "true" && gone; };
+  m.add(s);
+  Setting plain{"p", "Plain", "", Kind::Toggle, "true"};
+  m.add(plain);
+  CHECK(!m.waits_for_restart("d") && !m.waits_for_restart("p"));
+  m.begin_session();
+  CHECK(m.step("d", 1) && applied == "false;" && !m.waits_for_restart("d"));
+  CHECK(m.step("d", 1) && applied == "false;true;" && m.waits_for_restart("d"));
+  gone = false;                                    // the device came back
+  CHECK(!m.waits_for_restart("d"));
+  // the line about the star keeps its place whether or not the row has the star
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("d")}; });
+  menu.open();
+  draw_frame(menu);
+  draw_frame(menu);
+  const float height = drawn_window("##rows")->Size.y;
+  gone = true;
+  draw_frame(menu);
+  CHECK(drawn_window("##rows")->Size.y == height);
+}
+
+static void test_settle() {
+  std::string applied;
+  Model m;
+  Setting s{"c", "Choice", "", Kind::Choice, "b", {{"a", ""}, {"b", ""}, {"c", ""}, {"d", ""}}};
+  s.apply = [&](const std::string& v) { applied += v; };
+  s.settle = 0.5f;
+  m.add(s);
+  CHECK(m.set("c", "c") && m.get("c") == "c" && applied.empty());
+  m.settle(0.4f);
+  CHECK(m.set("c", "d"));                          // starts the time again
+  m.settle(0.4f);
+  CHECK(applied.empty());
+  m.settle(0.2f);
+  CHECK(applied == "d");
+  m.settle(9.0f);
+  CHECK(applied == "d");                           // once
+  m.set("c", "a");
+  m.set("c", "d");
+  m.settle(9.0f);
+  CHECK(applied == "d");                           // back at what is in force
+  m.set("c", "a");
+  CHECK(m.adopt("c", "c"));                        // changed outside meanwhile: that is in force now
+  m.settle(9.0f);
+  CHECK(applied == "d" && m.get("c") == "c");
+  m.begin_session();
+  m.set("c", "a");
+  CHECK(m.undo() == 1 && applied == "d");          // never applied, so nothing to put back
+  m.settle(9.0f);
+  CHECK(applied == "d");
+  m.set("c", "a");
+  m.settle_now();
+  CHECK(applied == "da");
+  CHECK(m.undo() == 1 && applied == "dac");        // at once
+  CHECK(m.reset_all() == 1 && applied == "dac");
+  m.apply_all();
+  CHECK(applied == "dacb");
+  m.settle(9.0f);
+  CHECK(applied == "dacb");
+  // the menu counts the time, and does not wait when it closes
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("c")}; });
+  menu.open();
+  RawInput in;
+  menu.update_input(in, 0.1f);
+  m.set("c", "c");
+  menu.update_input(in, 0.4f);
+  CHECK(applied == "dacb");
+  menu.update_input(in, 0.4f);
+  CHECK(applied == "dacbc");
+  m.set("c", "d");
+  menu.close();
+  CHECK(applied == "dacbcd");
+}
+
+// Each on_show is followed by one on_leave, whatever the way out.
+static void test_page_left() {
+  struct Told final : Page {
+    Told(std::string n, std::string* l) : name(std::move(n)), log(l) {}
+    std::string title() const override { return name; }
+    void on_show(Menu&) override { *log += "+" + name; }
+    void on_leave(Menu& m) override {
+      *log += "-" + name;
+      Page::on_leave(m);
+    }
+    bool nav(Menu&, Nav) override { return false; }
+    void draw(Menu&, const PaneContext&) override {}
+    std::string name;
+    std::string* log;
+  };
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  std::string log;
+  auto took = [&] {
+    std::string l;
+    l.swap(log);
+    return l;
+  };
+  auto page = [&](const char* n) { return std::make_unique<Told>(n, &log); };
+  Hooks hooks;
+  hooks.closed = [&] { log += "."; };
+  auto menu = std::make_unique<Menu>(m, nullptr, hooks);
+  menu->add_page("A", page("A"));
+  menu->add_page("B", page("B"));
+  menu->add_action("Go", [] {});
+  menu->open();
+  CHECK(took() == "+A");
+  menu->nav(Nav::Down);
+  CHECK(took() == "-A+B");
+  menu->nav(Nav::Down);                            // an action has no page
+  CHECK(took() == "-B");
+  menu->nav(Nav::Up);
+  CHECK(took() == "+B");
+  menu->push(page("S"));
+  menu->push(page("T"));
+  CHECK(took() == "-B+S-S+T");
+  menu->pop();
+  CHECK(took() == "-T+S");
+  menu->open_at("B");                              // the sub page goes
+  CHECK(took() == "-S+B");
+  menu->push(page("S"));
+  took();
+  menu->nav(Nav::PrevEntry);
+  CHECK(took() == "-S+A");
+  menu->close();
+  CHECK(took() == "-A.");
+  menu->close();
+  menu->open_at("B");
+  menu->push(page("S"));
+  menu->close();
+  CHECK(took() == "+B-B+S-S.");
+  menu->open();
+  took();
+  menu.reset();                                    // destroyed while open
+  CHECK(took() == "-A");
+  // the library's pages: the host's own function, which may still change a setting that is saved with the rest
+  CallbackStore store(nullptr, [&](const std::vector<Change>& c, std::string*) {
+    log += "saved " + c.front().value;
+    return true;
+  });
+  Menu other(m, &store, Hooks());
+  auto rows = std::make_unique<RowsPage>("R", [] { return std::vector<Row>{Row::setting("t")}; });
+  rows->left = [&] { m.set("t", "true"); };
+  other.add_page("R", std::move(rows));
+  other.open();
+  other.close();
+  CHECK(took() == "saved true");
+}
+
+// Capture::b_is_answer: B ends nothing by itself, and is not Back when the pad shows it later than the device.
+static void test_b_is_answer() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  int cancels = 0;
+  Capture::Poll answer = Capture::Poll::Waiting;
+  Capture c;
+  c.poll = [&] { return answer; };
+  c.cancel = [&] { ++cancels; };
+  c.b_is_answer = true;
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [&] { return std::vector<Row>{Row::capturing("Button", nullptr, c), Row::setting("t")}; });
+  RawInput in;
+  bool escape = false;
+  in.pads[0].connected = true;
+  in.key_down = [&](ImGuiKey k) { return escape && k == ImGuiKey_Escape; };
+  auto step = [&](int n = 1) { while (n-- > 0) menu.update_input(in, 1.0f / 60.0f); };
+  menu.open();
+  step();
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Accept);
+  step(2);
+  in.pads[0].b = true;
+  step(3);
+  CHECK(menu.capturing() && cancels == 0);
+  answer = Capture::Poll::Done;
+  step(30);                                        // held on: no Back either
+  CHECK(!menu.capturing() && cancels == 0 && menu.focus_description() == "pane:One/Button");
+  in.pads[0].b = false;
+  step(3);
+  for (int late : {0, 1}) {                        // the device answers first, the pad shows the button after it
+    answer = Capture::Poll::Waiting;
+    menu.nav(Nav::Accept);
+    step(2);
+    answer = Capture::Poll::Done;
+    step(1 + late);
+    in.pads[0].b = true;
+    step(5);
+    CHECK(!menu.capturing() && menu.focus_description() == "pane:One/Button");
+    in.pads[0].b = false;
+    step(3);
+  }
+  in.pads[0].b = true;                             // and is Back again afterwards
+  step();
+  CHECK(menu.focus_description() == "list:One");
+  in.pads[0].b = false;
+  step();
+  menu.nav(Nav::Right);
+  answer = Capture::Poll::Waiting;
+  menu.nav(Nav::Accept);
+  step(2);
+  escape = true;
+  step();
+  CHECK(!menu.capturing() && cancels == 1);
+  escape = false;
+  step();
+  c.b_is_answer = false;                           // the default
+  menu.nav(Nav::Accept);
+  step(2);
+  in.pads[0].b = true;
+  step();
+  CHECK(!menu.capturing() && cancels == 2);
+}
+
+// A direction (or any other button) that is down from before the menu opened does nothing in it until it is let go.
+static void test_held_before_open() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("n"), Row::setting("c")}; });
+  menu.add_category("Two", [] { return std::vector<Row>{Row::setting("t")}; });
+  RawInput in;
+  in.pads[0].connected = true;
+  bool f4 = false;
+  in.key_down = [&](ImGuiKey k) { return f4 && k == ImGuiKey_F4; };
+  auto frames = [&](int n) {
+    for (int i = 0; i < n; ++i) menu.update_input(in, 1.0f / 60.0f);
+  };
+  menu.open_at("One");                             // the page's cursor is on the slider, and it was left there
+  frames(2);
+  menu.close();
+  frames(2);
+  for (int way = 0; way < 4; ++way) {              // held for long; for a moment; from the opening frame on; opened by the host
+    in.pads[0].right = way != 2;
+    frames(way == 1 ? 3 : 60);
+    in.pads[0].right = true;
+    if (way == 3) {
+      menu.open();
+    } else {
+      f4 = true;
+      frames(3);
+      f4 = false;
+    }
+    CHECK(menu.is_open());
+    frames(180);
+    CHECK(menu.focus_description() == "list:One" && m.get("n") == "50" && applied.empty());
+    in.pads[0].right = false;
+    frames(2);
+    in.pads[0].right = true;                       // pressed again it works, and repeats
+    frames(1);
+    CHECK(menu.focus_description() == "pane:One/n");
+    frames(60);
+    CHECK(m.get_int("n") > 50);
+    in.pads[0].right = false;
+    m.set("n", "50");
+    applied.clear();
+    menu.close();
+    frames(2);
+  }
+  in.pads[0].stick_y = 1.0f;                       // the stick and the other way
+  frames(60);
+  menu.open();
+  frames(120);
+  CHECK(menu.focus_description() == "list:One");
+}
+
+// A stick that rests past half way, or a lever left on a button, is held back by itself: every other source works.
+static void test_stuck_sources() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  for (const char* name : {"One", "Two", "Three", "Four"})
+    menu.add_category(name, [] { return std::vector<Row>{Row::setting("t"), Row::setting("c")}; });
+  RawInput in;
+  in.pads[0].connected = in.pads[1].connected = true;
+  ImGuiKey pressed = ImGuiKey_None;
+  in.key_down = [&](ImGuiKey k) { return k == pressed; };
+  auto frames = [&](int n) {
+    for (int i = 0; i < n; ++i) menu.update_input(in, 1.0f / 60.0f);
+  };
+  auto tap = [&](ImGuiKey k) {
+    pressed = k;
+    frames(2);
+    pressed = ImGuiKey_None;
+    frames(2);
+  };
+  in.pads[0].stick_y = 0.7f;
+  frames(30);
+  menu.open();
+  frames(120);
+  CHECK(menu.focus_description() == "list:One");       // does nothing by itself
+  in.pads[0].down = true;                              // the D-pad of the same pad
+  frames(2);
+  in.pads[0].down = false;
+  frames(2);
+  CHECK(menu.focus_description() == "list:Two");
+  tap(ImGuiKey_DownArrow);
+  CHECK(menu.focus_description() == "list:Three");
+  in.pads[1].stick_y = 1.0f;                           // another pad's stick
+  frames(2);
+  in.pads[1].stick_y = 0.0f;
+  frames(2);
+  CHECK(menu.focus_description() == "list:Four");
+  in.pads[0].stick_y = -1.0f;                          // the bad stick the other way
+  frames(2);
+  CHECK(menu.focus_description() == "list:Three");
+  in.pads[0].stick_y = 0.7f;                           // it was away in between: down is a push again
+  frames(2);
+  CHECK(menu.focus_description() == "list:Four");
+  menu.close();
+  menu.open();
+  frames(10);
+  CHECK(menu.focus_description() == "list:Four");
+  for (float push : {0.45f, 0.55f, 0.4f, 0.7f}) {      // trembling about the half way is not letting go
+    in.pads[0].stick_y = push;
+    frames(3);
+  }
+  CHECK(menu.focus_description() == "list:Four");
+  // a stick that rests at 0.4: pushed all the way while the menu is closed, as in any drive, and back to its rest
+  menu.close();
+  in.pads[0].stick_y = 0.4f;
+  frames(30);
+  in.pads[0].stick_y = 1.0f;
+  frames(30);
+  in.pads[0].stick_y = 0.4f;
+  frames(10);
+  menu.open();
+  frames(2);
+  in.pads[0].stick_y = -1.0f;                          // up to the first one
+  for (int i = 0; i < 3; ++i) {
+    in.pads[0].stick_y = -1.0f;
+    frames(2);
+    in.pads[0].stick_y = 0.4f;
+    frames(2);
+  }
+  CHECK(menu.focus_description() == "list:One");
+  menu.close();
+  in.pads[0].stick_y = 1.0f;                           // held back, then at its rest for a quarter of a second
+  frames(30);
+  menu.open();
+  frames(2);
+  in.pads[0].stick_y = 0.4f;
+  frames(10);
+  in.pads[0].stick_y = 1.0f;                           // too soon: still the push from before
+  frames(2);
+  CHECK(menu.focus_description() == "list:One");
+  in.pads[0].stick_y = 0.4f;
+  frames(17);
+  CHECK(menu.focus_description() == "list:One");
+  in.pads[0].stick_y = 1.0f;
+  frames(2);
+  CHECK(menu.focus_description() == "list:Two");
+  in.pads[0].stick_y = 0.4f;
+  frames(2);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Down);
+  CHECK(menu.focus_description() == "list:Four");
+  in.pads[0].stick_y = 0.0f;
+  frames(2);
+  // two sources at once are one press
+  in.pads[0].up = true;
+  pressed = ImGuiKey_UpArrow;
+  frames(2);
+  CHECK(menu.focus_description() == "list:Three");
+  in.pads[0].up = false;
+  frames(2);
+  CHECK(menu.focus_description() == "list:Three");
+  pressed = ImGuiKey_None;
+  frames(2);
+  menu.close();
+  frames(2);
+  // a lever left on B: the keyboard still goes back
+  in.pads[1].b = true;
+  menu.open();
+  frames(10);
+  CHECK(menu.is_open());
+  tap(ImGuiKey_Enter);
+  CHECK(menu.zone() == Menu::Zone::Pane);
+  tap(ImGuiKey_Escape);
+  CHECK(menu.is_open() && menu.zone() == Menu::Zone::List);
+  in.pads[0].b = true;                                 // and so does the other pad's B
+  frames(2);
+  CHECK(!menu.is_open());
+}
+
+// Rows that wait, with a lever left on the button that is B.
+static void test_capture_with_lever() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  int begins = 0, cancels = 0;
+  Capture c;
+  c.begin = [&] { ++begins; };
+  c.poll = [] { return Capture::Poll::Waiting; };
+  c.cancel = [&] { ++cancels; };
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [&] { return std::vector<Row>{Row::capturing("Axis", nullptr, c), Row::setting("k")}; });
+  RawInput in;
+  in.pads[0].connected = in.pads[1].connected = true;
+  in.pads[1].b = true;
+  ImGuiKey pressed = ImGuiKey_None;
+  in.key_down = [&](ImGuiKey k) { return k == pressed; };
+  auto seconds = [&](float s) {
+    for (int i = 0; i < int(s * 60.0f + 0.5f); ++i) menu.update_input(in, 1.0f / 60.0f);
+  };
+  seconds(0.5f);
+  menu.open_at("One");
+  seconds(0.1f);
+  menu.nav(Nav::Accept);                               // the axis row
+  seconds(5.0f);
+  CHECK(menu.capturing() && begins == 1 && cancels == 0);
+  in.pads[0].b = true;                                 // B of a pad is still a cancel
+  seconds(0.1f);
+  CHECK(!menu.capturing() && cancels == 1);
+  in.pads[0].b = false;
+  seconds(0.1f);
+  menu.nav(Nav::Accept);
+  seconds(2.0f);
+  in.pads[1].b = false;                                // the lever moves away, and back
+  seconds(0.1f);
+  CHECK(menu.capturing());
+  in.pads[1].b = true;
+  seconds(0.1f);
+  CHECK(!menu.capturing() && cancels == 2);
+  menu.nav(Nav::Down);                                 // the key row
+  menu.nav(Nav::Accept);
+  CHECK(menu.capturing_key());
+  seconds(1.2f);
+  pressed = ImGuiKey_J;
+  seconds(0.1f);
+  CHECK(!menu.capturing() && m.get("k") == "J");
+  pressed = ImGuiKey_None;
+  seconds(0.1f);
+  menu.nav(Nav::Accept);
+  seconds(0.1f);
+  pressed = ImGuiKey_Escape;                           // also before the row listens
+  seconds(0.1f);
+  CHECK(!menu.capturing() && m.get("k") == "J" && menu.is_open());
+  CHECK(menu.has_page("One") && !menu.has_page("Two"));
+}
+
+static void test_ini_unreadable() {
+  std::string why;
+  const std::vector<Change> change{{"s", "k", "1"}};
+  IniFile folder(".", "[t]\ntemplate = 1\n");      // there, but no file that could be read
+  CHECK(!folder.write(change, &why) && why.find("read") != std::string::npos);
+  CHECK(read_all("..tmp").empty());
+  const std::string path = "pmenu_unit_new.ini";
+  std::remove(path.c_str());
+  IniFile fresh(path, "[t]\ntemplate = 1\n");      // not there: the template
+  CHECK(fresh.write(change, &why));
+  CHECK(read_all(path).find("template = 1") != std::string::npos && read_all(path).find("k = 1") != std::string::npos);
+  std::remove(path.c_str());
+}
+
+// A folder with letters outside ASCII, its name in UTF-8.
+static void test_ini_utf8_path() {
+  const std::filesystem::path folder = std::filesystem::u8path("pmenu_\xC3\xA9\xE3\x81\x82_\xC5\x82");
+  std::error_code ec;
+  std::filesystem::remove_all(folder, ec);
+  CHECK(std::filesystem::create_directory(folder, ec));
+  IniFile f("pmenu_\xC3\xA9\xE3\x81\x82_\xC5\x82/s\xC3\xA9t.ini");
+  std::string why, v;
+  CHECK(f.write({{"s", "k", "1"}}, &why));
+  CHECK(f.write({{"s", "k", "2"}}, &why));         // over an existing one
+  CHECK(f.read("s", "k", v) && v == "2");
+  CHECK(std::filesystem::exists(folder / std::filesystem::u8path("s\xC3\xA9t.ini"), ec));
+  CHECK(std::filesystem::remove_all(folder, ec) == 2);   // the file and the folder: no temporary one is left
+}
+
+static void test_disabled_setting() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  bool enabled = false;
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [&] {
+    std::vector<Row> rows{Row::setting("t"), Row::setting("c"), Row::setting("n"), Row::setting("k"), Row::action("A", "Go", [] {})};
+    for (int i = 0; i < 4; ++i) rows[i].enabled = [&] { return enabled; };
+    return rows;
+  });
+  ImGuiIO& io = ImGui::GetIO();
+  auto click_all = [&] {
+    for (int button : {0, 1})
+      for (int row = 0; row < 4; ++row)
+        for (float x : {700.0f, 1040.0f}) {
+          io.AddMousePosEvent(x, 113.0f + 42.0f * float(row));
+          draw_frame(menu);
+          draw_frame(menu);
+          io.AddMouseButtonEvent(button, true);
+          draw_frame(menu);
+          io.AddMousePosEvent(x + 20.0f, 113.0f + 42.0f * float(row));   // a drag, for the slider
+          draw_frame(menu);
+          draw_frame(menu);
+          io.AddMouseButtonEvent(button, false);
+          draw_frame(menu);
+          menu.cancel_capture();
+        }
+  };
+  menu.open();
+  click_all();
+  CHECK(applied.empty() && m.get("t") == "false" && m.get("c") == "b" && m.get("n") == "50");
+  enabled = true;
+  click_all();
+  CHECK(applied.count("t") && applied.count("c") && applied.count("n"));
+  io.AddMousePosEvent(-100.0f, -100.0f);
+}
+
+// A slider whose value in the file is not one of its steps.
+static void test_off_step() {
+  std::map<std::string, std::string> file{{"n", "52"}};
+  int writes = 0;
+  CallbackStore cb([&](const std::string&, const std::string& k, std::string& v) {
+                     if (!file.count(k)) return false;
+                     v = file[k];
+                     return true;
+                   },
+                   [&](const std::vector<Change>& c, std::string*) {
+                     ++writes;
+                     for (const auto& x : c) file[x.key] = x.value;
+                     return true;
+                   });
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  m.load(cb);
+  m.begin_session();
+  CHECK(m.get("n") == "50" && !m.unsaved() && !m.session_changed());
+  m.step("n", 1);
+  m.step("n", -1);
+  CHECK(applied["n"] == "50" && m.unsaved() && m.session_changed());
+  CHECK(m.undo() == 1 && applied["n"] == "52" && !m.unsaved() && !m.session_changed());   // the file's own again
+  CHECK(m.save(cb) && writes == 0);
+  m.step("n", 1);
+  m.step("n", -1);
+  CHECK(m.save(cb) && writes == 1 && file["n"] == "50" && !m.unsaved());   // what is applied is what is written
+  m.begin_session();
+  m.step("n", 1);
+  CHECK(m.undo() == 1 && applied["n"] == "50" && m.save(cb) && writes == 1);
+  // not saved between two visits (SaveRule::SaveButton): Undo goes back to the visit before, not to the file
+  file["n"] = "52";
+  m.load(cb);
+  m.begin_session();
+  m.step("n", 1);
+  m.begin_session();
+  m.step("n", 1);
+  CHECK(m.undo() == 1 && applied["n"] == "55" && m.unsaved());
+  // shown as the fallback, and not there: a reset gives the setting its fallback, once
+  file["n"] = "52";
+  writes = 0;
+  applied.clear();
+  m.load(cb);
+  m.begin_session();
+  CHECK(m.get("n") == "50" && m.reset_all() == 1 && applied["n"] == "50" && m.unsaved() && m.session_changed());
+  CHECK(m.reset_all() == 0);
+  CHECK(m.undo() == 1 && applied["n"] == "52" && !m.unsaved());
+  CHECK(m.reset("n") && m.save(cb) && writes == 1 && file["n"] == "50");
+}
+
+static void test_latch_limit() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  bool began = false;
+  Capture c;
+  c.begin = [&] { began = true; };
+  c.poll = [] { return Capture::Poll::Waiting; };
+  c.b_is_answer = true;
+  menu.add_category("One", [&] { return std::vector<Row>{Row::capturing("Button", nullptr, c)}; });
+  RawInput in;
+  in.pads[0].connected = in.pads[0].a = true;      // a lever that stays where it is
+  auto seconds = [&](float s) {
+    bool owns = true;
+    for (int i = 0; i < int(s * 60.0f + 0.5f); ++i) owns = menu.update_input(in, 1.0f / 60.0f);
+    return owns;
+  };
+  seconds(1.0f);
+  menu.open_at("One");
+  seconds(0.1f);
+  menu.nav(Nav::Accept);
+  seconds(0.5f);
+  CHECK(menu.capturing() && !began);
+  seconds(1.0f);
+  CHECK(menu.capturing() && began);
+  menu.close();
+  CHECK(seconds(30.0f));                           // for ever, by default
+  menu.latch_seconds = 1.0f;
+  menu.open();
+  menu.close();
+  CHECK(seconds(0.9f));
+  CHECK(!seconds(0.2f));
+}
+
+// A minimised window may say it has no size.
+static void test_tiny_windows() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("t"), Row::setting("c"), Row::setting("n")}; });
+  menu.add_page("List", std::make_unique<ListPage>("List", nullptr, [] {
+    ListItem it;
+    it.title = "a";
+    it.second = "b";
+    return std::vector<ListItem>{it};
+  }));
+  menu.open();
+  menu.notice("A notice", "with a body");
+  for (ImVec2 d : {ImVec2(0, 0), ImVec2(10, 10), ImVec2(10, 400), ImVec2(400, 10), ImVec2(24, 24), ImVec2(1280, 720)}) {
+    for (int page = 0; page < 2; ++page) {
+      draw_frame(menu, 1.0, d);
+      draw_frame(menu, 1.0, d);
+      for (const char* part : {"Settings###ports_menu", "##entries", "##pane", "##pmenu_notice0"}) {
+        const ImGuiWindow* w = drawn_window(part);
+        if (w) CHECK(w->Size.x >= 0.0f && w->Size.x < 5000.0f && w->Size.y >= 0.0f && w->Size.y < 5000.0f && w->Pos.x == w->Pos.x);
+      }
+      menu.nav(Nav::NextEntry);
+    }
+  }
+  CHECK(drawn_window("##entries")->Size.x == 210.0f);   // and is itself again afterwards
+}
+
 int main() {
   ImGui::CreateContext();
   test_ini_byte_order_mark();
@@ -1438,6 +2067,19 @@ int main() {
   test_two_line_list();
   test_notice_places();
   test_layout_scale();
+  test_waits();
+  test_settle();
+  test_page_left();
+  test_b_is_answer();
+  test_held_before_open();
+  test_stuck_sources();
+  test_capture_with_lever();
+  test_ini_unreadable();
+  test_ini_utf8_path();
+  test_disabled_setting();
+  test_off_step();
+  test_latch_limit();
+  test_tiny_windows();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }

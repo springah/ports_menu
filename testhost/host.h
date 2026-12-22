@@ -21,7 +21,8 @@ struct Host {
   // one frame: input in, game tick, ImGui frame with the menu, draw data out
   void frame(const pmenu::RawInput& in, float dt, ImVec2 display, ImFont* const* fonts, int font_count);
   void draw_game_picture(ImVec2 display);
-  pmenu::Capture detect_pad_button();   // the capture row's stand-in "device": any pad button but B
+  // the capture rows' stand-in "device": any pad button, B only when asked
+  pmenu::Capture detect_pad_button(bool b_too = false);
 
   pmenu::Model model;
   std::unique_ptr<pmenu::IniFile> store;
@@ -29,6 +30,9 @@ struct Host {
   Texture icons;
   bool use_icons = true;
   bool pause_hook = false;        // give the menu the optional pause hook (set before build_menu)
+  bool use_extras = false;        // one more entry, "Extra" (set before build_menu); the window mode has it
+  bool device_gone = false;       // "Use the device" has been off: back on only at the next start
+  bool test_runs = false;         // the made-up thing that must not go on once its page is left
   bool paused = false;
   bool quit = false;
   long long ticks = 0;            // the stand-in game's time
