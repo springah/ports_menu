@@ -145,4 +145,21 @@ void IniSet(std::string& text, std::string_view section, std::string_view key, s
   text += "[" + std::string(section) + "]" + eol + line + eol;
 }
 
+int IniRemoveTop(std::string& text, std::string_view key) {
+  int removed = 0;
+  for (size_t at = 0; at < text.size();) {
+    const size_t next = std::min(text.find('\n', at), text.size() - 1) + 1;
+    const std::string_view line = trim(std::string_view(text).substr(at, next - at));
+    if (!line.empty() && line.front() == '[') break;
+    const size_t eq = line.find('=');
+    if (eq != kNone && eq < line.find_first_of("#;") && same_name(trim(line.substr(0, eq)), key)) {
+      text.erase(at, next - at);
+      ++removed;
+    } else {
+      at = next;
+    }
+  }
+  return removed;
+}
+
 }  // namespace pmenu::rexglue

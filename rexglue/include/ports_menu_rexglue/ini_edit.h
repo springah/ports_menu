@@ -34,4 +34,9 @@ std::optional<std::string> IniGet(std::string_view text, std::string_view sectio
 void IniSet(std::string& text, std::string_view section, std::string_view key, std::string_view value,
             std::string_view top_note = "# Changed in the in-game settings (read at startup)");
 
+// Takes out every line above the first section that sets `key`, with a comment on that line; no other line changes, nor does a
+// section's line with the same key. The first section is where the SDK stops reading settings by name: the first line that
+// starts with a [. Returns how many lines went.
+int IniRemoveTop(std::string& text, std::string_view key);
+
 }  // namespace pmenu::rexglue

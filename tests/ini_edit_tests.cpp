@@ -60,6 +60,27 @@ static void test_mixed_line_ends() {
   CHECK(after("[A]\r\n", "A", "k", "v") == "[A]\r\nk = v\r\n");
 }
 
+static std::string without(std::string text, const char* key, int lines) {
+  CHECK(IniRemoveTop(text, key) == lines);
+  return text;
+}
+
+static void test_remove_top() {
+  const std::string section = "[Wheel]\nrotation = 270\nwheel_rotation = 1\n";
+  CHECK(without("# head\nwheel_rotation = 900\nother = 1\n\n" + section, "wheel_rotation", 1) == "# head\nother = 1\n\n" + section);
+  CHECK(without("a=1\r\n  Wheel_Rotation=900 # why\r\nb=2\r\n", "wheel_rotation", 1) == "a=1\r\nb=2\r\n");
+  CHECK(without("k = 1\nk = 2\nx = 0\nk = 3\n" + section, "k", 3) == "x = 0\n" + section);   // every one, or the last left counts
+  CHECK(without(section, "wheel_rotation", 0) == section);                                   // a section's line stays
+  CHECK(without("[odd\nk = 1\n", "k", 0) == "[odd\nk = 1\n");                               // the SDK stops there as well
+  CHECK(without("# k = 1\n; k = 1\nkk = 1\nk\n", "k", 0) == "# k = 1\n; k = 1\nkk = 1\nk\n");
+  CHECK(without("a = 1\nk = 2", "k", 1) == "a = 1\n");   // no end on the last line
+  CHECK(without("k =\n", "k", 1).empty() && without("", "k", 0).empty());
+  // As the store does it: the value goes to the section and the old line goes, in one text.
+  std::string text = "wheel_rotation = 900\n[Wheel]\nrotation = 270   # degrees\n";
+  IniSet(text, "Wheel", "rotation", "540");
+  CHECK(IniRemoveTop(text, "wheel_rotation") == 1 && text == "[Wheel]\nrotation = 540   # degrees\n");
+}
+
 static void test_read_whole() {
   std::string text = "x";
   bool exists = true;
@@ -79,6 +100,7 @@ int main() {
   test_sections();
   test_top_lines();
   test_mixed_line_ends();
+  test_remove_top();
   test_read_whole();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;

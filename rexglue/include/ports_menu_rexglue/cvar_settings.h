@@ -20,6 +20,11 @@ struct HostSetting {
   Setting setting;                                          // section and key as the ini file has them
   std::function<std::string()> now;                         // the value in force, as the model keeps it
   std::function<std::string(const std::string&)> to_file;   // as the file spells it; null = the same
+  // Optional: the setting's name to the SDK, for a setting that is kept in a [Section] and may also stand above the first one
+  // under that name, from an older version of the game ("wheel_rotation = 900"). The SDK reads those lines after the game has
+  // read its sections, so an old one would undo at every start what the menu saves. Whenever the menu writes this setting to
+  // its section it takes the old line out, in the same save (IniRemoveTop). Loading writes nothing. Empty = nothing is removed.
+  std::string old_top_line = {};
 };
 
 std::string Cvar(const char* name);   // its value as text; empty when there is no such cvar

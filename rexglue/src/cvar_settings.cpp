@@ -39,6 +39,8 @@ class IniStore final : public Store {
       const std::string value = s != nullptr && s->to_file ? s->to_file(c.value) : c.value;
       IniSet(text, c.section, c.key, value, file_.top_note);
       said += (said.empty() ? "" : ", ") + (c.section.empty() ? std::string() : "[" + c.section + "] ") + c.key + " = " + value;
+      if (s != nullptr && !s->old_top_line.empty() && !c.section.empty() && IniRemoveTop(text, s->old_top_line) != 0)
+        said += " (and the old line " + s->old_top_line + " taken out)";
     }
     std::string reason;
     if (!file_.replace || !file_.replace(file_.path, text, &reason)) {
