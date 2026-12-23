@@ -5,7 +5,9 @@
 // hands back the value in the setting's own format. The pages read the device itself, so they show what the wheel does while
 // the game gets a wheel at rest (keeping the wheel from the game while InputClaimed() is the game's part).
 //
-// How a game takes them:
+// How a game takes them: in its CMake file, set PMENU_REXGLUE_WHEEL to ON before the library is added (off by default, because
+// it needs an SDK with the wheel calls: WheelCaptureStart / Poll / Cancel, GetWheelSetupInfo, GetWheelFFTestInfo, WheelFFTest).
+// Then:
 //
 //   WheelHost wheel;
 //   wheel.input = overlay.input;
@@ -16,11 +18,19 @@
 //   wheel.buttons["x"] = {"Handbrake (X)"};
 //   wheel.buttons["gear1"].hidden = true;
 //
-//   settings: WheelSettings(wheel), and WheelLogSetting() where the game has its settings for logs
+//   settings: WheelSettings(wheel), and WheelLogSetting(wheel) where the game has its settings for logs
 //   pages:    Row::open_page("Steering wheel", [&menu, wheel] { return MakeWheelPage(menu, "Steering wheel", wheel); })
 //
-// Both calls get the same WheelHost. What it leaves alone is as described in the pages' own words.
+// All three calls get the same WheelHost, filled in before the first. Each keeps a copy. What it leaves alone is as the pages
+// have it: the pages' titles, the order, the axis rows, the ranges of the sliders and the messages are the same for every game.
+//
+// `input` and `more_rows` are called at every picture while a page is up, on the thread that draws, inside the menu's own turn:
+// they must be quick, must not open or close the menu, and what they use must live as long as the menu does.
 #pragma once
+
+#ifndef PMENU_REXGLUE_WHEEL
+#error "The steering wheel pages are not built: set PMENU_REXGLUE_WHEEL to ON before ports_menu is added"
+#endif
 
 #include <functional>
 #include <map>
@@ -41,7 +51,11 @@ namespace pmenu::rexglue {
 struct WheelRowChange {
   std::string label;
   std::string help;
-  std::string fallback;   // the default, in the setting's stored form (rows of settings only)
+  // Rows of settings only: the default, as the ini file has it ("false", "30"). It is what "Reset all settings" goes back to
+  // and nothing else: the game's own start value and the ini file it writes for a new player must say the same. A slider can
+  // only show its steps (wheel_rotation, wheel_strength and wheel_centring go in tens): for a value between two the nearest is
+  // taken, for one that is no value the row keeps its own default, and WheelSettings says so in the log.
+  std::string fallback;
   bool hidden = false;
 };
 
@@ -52,12 +66,15 @@ struct WheelHost {
   // The rows that are not as they come, by id.
   //   settings   wheel_enabled, wheel_rotation, wheel_force_feedback, wheel_strength, wheel_centring, wheel_dead_zone,
   //              wheel_light_steering, wheel_flip_push. A hidden one is no setting of the menu at all: "Reset all settings"
-  //              leaves it alone, and its line in the ini file still counts.
+  //              leaves it alone, and its line in the ini file still counts if the game reads it.
   //   tests      test_spring, test_push_left, test_push_right. `help` is what the wheel does; the strength is added to it.
-  // An id that is none of these does nothing, and MakeWheelPage says so in the log.
+  //              Hiding wheel_centring hides test_spring as well: the SDK plays it at that setting, so at 0 it would do
+  //              nothing with no row to tell why.
+  // An id that is none of these does nothing, and WheelSettings says so in the log. (wheel_log is no row of these pages: change
+  // what WheelLogSetting returns.)
   std::map<std::string, WheelRowChange> rows;
 
-  // The same for the Wheel buttons page, by the SDK's names (kWheelButtonNames: "a", "shift_up", "gear1" ...). `help` is a
+  // The same for the Wheel buttons page (label, help, hidden), by the SDK's names (kWheelButtonNames: "a", "shift_up", "gear1" ...). `help` is a
   // sentence after "Choose it, then press the button on the wheel.".
   std::map<std::string, WheelRowChange> buttons;
 

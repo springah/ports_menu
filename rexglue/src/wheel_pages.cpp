@@ -36,6 +36,7 @@ using rex::input::WheelSetupInfo;
 
 constexpr uint32_t kUser = rex::input::kWheelUserIndex;
 constexpr const char* kButtonsSetting = "wheel_buttons";
+static_assert(rex::input::kWheelButtonNames.size() == kWheelButtonCount, "the SDK has other wheel buttons than wheel_table.cpp");
 
 struct AxisRow {
   const char* setting;
@@ -224,10 +225,9 @@ void Assign(const WheelPtr& w, const std::string& name, const WheelCaptureResult
 }
 
 void ClearButton(const WheelPtr& w, const WheelButtonPairs& pairs, const std::string& name) {
-  const std::string left = WithWheelButton(pairs, name, "");
-  // An empty setting is auto, in the file and to the SDK.
-  w->Set(kButtonsSetting, left.empty() ? "auto" : left);
-  w->menu.status(left.empty() ? "No button was left, so all are on auto again." : w->ButtonLabel(name) + " has no button.",
+  const std::string left = WithoutWheelButton(w->host, pairs, name);
+  w->Set(kButtonsSetting, left);
+  w->menu.status(left == "auto" ? "No button was left, so all are on auto again." : w->ButtonLabel(name) + " has no button.",
                  false);
 }
 
@@ -466,7 +466,7 @@ std::vector<Row> TestRows(const std::shared_ptr<TestVisit>& visit) {
   std::string playing;
   for (const Test& test : tests) {
     const WheelRowChange& theirs = ChangeOf(w->host.rows, test.id);
-    if (theirs.hidden) continue;
+    if (WheelTestHidden(w->host, test.id)) continue;
     const std::string label = theirs.label.empty() ? std::string(test.label) : theirs.label;
     rows.push_back(Row::action(label, test.button, [visit, kind = test.kind] { visit->Press(kind); }));
     Row& row = rows.back();
@@ -566,6 +566,7 @@ HostSetting HostSettingOf(WheelSetting row, const WheelHost& host) {
 }  // namespace
 
 std::vector<HostSetting> WheelSettings(const WheelHost& host) {
+  for (const std::string& line : WheelHostProblems(host)) REXLOG_WARN("menu: {}", line);
   std::vector<HostSetting> all;
   for (WheelSetting& row : WheelTable(host)) all.push_back(HostSettingOf(std::move(row), host));
   return all;
@@ -574,9 +575,6 @@ std::vector<HostSetting> WheelSettings(const WheelHost& host) {
 HostSetting WheelLogSetting(const WheelHost& host) { return HostSettingOf(WheelLogEntry(), host); }
 
 std::unique_ptr<Page> MakeWheelPage(Menu& menu, std::string title, WheelHost host) {
-  if (const std::string unknown = UnknownWheelRows(host); !unknown.empty()) {
-    REXLOG_WARN("menu: the steering wheel pages have no row called {}", unknown);
-  }
   const auto w = std::make_shared<Wheel>(menu, title, std::move(host));
   return std::make_unique<RowsPage>(std::move(title), [w] { return WheelRows(w); });
 }

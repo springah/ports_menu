@@ -56,6 +56,21 @@ static void test_table() {
     CHECK(Model::normalise(s, s.fallback, out) && out == s.fallback);
     CHECK(!s.apply && !s.waits && s.when == When::Now);
   }
+  // the words, by their row: a changed one shows in every game
+  const std::map<std::string, std::pair<std::string, std::string>> words = {
+      {"wheel_enabled", {"Use a steering wheel", "Gives a wheel to player 1. Switched on, it may need plugging in again."}},
+      {"wheel_rotation", {"Wheel rotation", "Degrees the wheel turns from one end to the other. The same number as in the wheel's own software."}},
+      {"wheel_force_feedback", {"Force feedback", "The game's forces on the wheel."}},
+      {"wheel_strength", {"Strength", "Every force, in percent of what the game asks for."}},
+      {"wheel_centring", {"Centring spring", "The pull back to the middle, on top of Strength. Collisions keep their push."}},
+      {"wheel_dead_zone", {"Centre dead zone", "The part around the middle where the centring spring does not pull."}},
+      {"wheel_light_steering", {"Light steering", "The lighter steering the game asks for while driving. Off may calm a wheel that swings from side to side."}},
+      {"wheel_flip_push", {"Reverse collision push", "For a wheel that pushes toward the wall instead of away from it."}},
+  };
+  for (const auto& [id, text] : words) {
+    const WheelSetting* s = find(all, id);
+    CHECK(s != nullptr && s->setting.label == text.first && s->setting.help == text.second);
+  }
   const auto range = [&](const char* id, int min, int max, int step, const char* unit) {
     const WheelSetting* s = find(all, id);
     return s != nullptr && s->setting.kind == Kind::Slider && s->setting.min == min && s->setting.max == max &&
@@ -122,7 +137,7 @@ static void test_rows() {
   }
   if (const WheelSetting *on = find(all, "wheel_enabled"), *was = find(plain, "wheel_enabled"); on != nullptr && was != nullptr)
     CHECK(on->setting.fallback == "false" && on->setting.label == was->setting.label && on->setting.help == was->setting.help);
-  CHECK(UnknownWheelRows(host).empty() && UnknownWheelRows({}).empty());
+  CHECK(WheelHostProblems(host).empty() && WheelHostProblems({}).empty());
 
   WheelHost quiet;
   quiet.forces = false;
@@ -131,8 +146,43 @@ static void test_rows() {
   host.rows["wheel_rotatoin"].hidden = true;
   host.rows["wheel_buttons"].hidden = true;   // the page itself cannot be left out
   host.buttons["gear7"].hidden = true;
-  CHECK(UnknownWheelRows(host) == "wheel_buttons, wheel_rotatoin, gear7");
+  const Ids lines = WheelHostProblems(host);
+  CHECK(lines.size() == 3 && lines[0].find("\"wheel_buttons\"") != std::string::npos);
+  CHECK(lines.size() == 3 && lines[1].find("\"wheel_rotatoin\"") != std::string::npos && lines[2].find("\"gear7\"") != std::string::npos);
   CHECK(find(WheelTable(host), "wheel_buttons") != nullptr);
+}
+
+// A default the row cannot show is not passed over.
+static void test_defaults() {
+  const auto given = [](const char* id, const char* fallback, const char* used, bool told) {
+    WheelHost host;
+    host.rows[id].fallback = fallback;
+    const std::vector<WheelSetting> all = WheelTable(host);
+    const WheelSetting* s = find(all, id);
+    const Ids lines = WheelHostProblems(host);
+    // the model takes it as it is: what the log says is what a reset gives
+    Model model;
+    const std::string kept = s != nullptr ? model.add(s->setting).fallback : "";
+    return kept == used && (told ? lines.size() == 1 && lines[0].find(id) != std::string::npos &&
+                                       lines[0].find("\"" + std::string(fallback) + "\"") != std::string::npos &&
+                                       lines[0].find(std::string(" ") + used + " is used") != std::string::npos
+                                 : lines.empty());
+  };
+  CHECK(given("wheel_strength", "30", "30", false) && given("wheel_strength", "0", "0", false));
+  CHECK(given("wheel_strength", "25", "30", true));
+  CHECK(given("wheel_strength", "30 %", "30", true) && given("wheel_strength", "30%", "30", true));
+  CHECK(given("wheel_rotation", "900 degrees", "900", true));
+  CHECK(given("wheel_strength", "500", "400", true) && given("wheel_strength", "thirty", "100", true) && given("wheel_strength", "%", "100", true));
+  CHECK(given("wheel_enabled", "false", "false", false) && given("wheel_enabled", "off", "false", true) && given("wheel_enabled", "nope", "true", true));
+}
+
+static void test_spring_test() {
+  WheelHost host;
+  CHECK(!WheelTestHidden(host, "test_spring") && !WheelTestHidden(host, "test_push_left") && !WheelTestHidden(host, ""));
+  host.rows["wheel_centring"].hidden = true;
+  CHECK(WheelTestHidden(host, "test_spring") && !WheelTestHidden(host, "test_push_left"));
+  host.rows["test_push_left"].hidden = true;
+  CHECK(WheelTestHidden(host, "test_push_left") && !WheelTestHidden(host, "test_push_right"));
 }
 
 static void test_button_rows() {
@@ -164,12 +214,21 @@ static void test_button_text() {
   CHECK(WithWheelButton(two, "b", "1dd2:100c/3") == "a:0 b:1dd2:100c/3");   // the same button in small letters
   CHECK(WithWheelButton(two, "b", "") == "a:0 x:1DD2:100C/3");
   CHECK(WithWheelButton(ParseWheelButtons("a:0"), "a", "").empty());
+
+  WheelHost host;
+  CHECK(WithoutWheelButton(host, two, "b") == "a:0 x:1DD2:100C/3" && WithoutWheelButton(host, ParseWheelButtons("a:0"), "a") == "auto");
+  CHECK(WithoutWheelButton(host, ParseWheelButtons("a:0 gear1:5"), "a") == "gear1:5");
+  host.buttons["gear1"].hidden = true;   // nothing on the page has a button then
+  CHECK(WithoutWheelButton(host, ParseWheelButtons("a:0 gear1:5"), "a") == "auto");
+  CHECK(WithoutWheelButton(host, ParseWheelButtons("a:0 b:1 gear1:5"), "a") == "b:1 gear1:5");
 }
 
 int main() {
   test_table();
   test_model();
   test_rows();
+  test_defaults();
+  test_spring_test();
   test_button_rows();
   test_button_text();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);

@@ -74,6 +74,9 @@ static void test_remove_top() {
   CHECK(without("[odd\nk = 1\n", "k", 0) == "[odd\nk = 1\n");                               // the SDK stops there as well
   CHECK(without("# k = 1\n; k = 1\nkk = 1\nk\n", "k", 0) == "# k = 1\n; k = 1\nkk = 1\nk\n");
   CHECK(without("a = 1\nk = 2", "k", 1) == "a = 1\n");   // no end on the last line
+  // A byte order mark hides the first line from the SDK, a section's too: it reads on, and what it would read there goes.
+  CHECK(without("\xEF\xBB\xBFk = 1\nx = 1\n", "k", 0) == "\xEF\xBB\xBFk = 1\nx = 1\n");
+  CHECK(without("\xEF\xBB\xBF[A]\nk = 1\nx = 1\n[B]\nk = 2\n", "k", 1) == "\xEF\xBB\xBF[A]\nx = 1\n[B]\nk = 2\n");
   CHECK(without("k =\n", "k", 1).empty() && without("", "k", 0).empty());
   // As the store does it: the value goes to the section and the old line goes, in one text.
   std::string text = "wheel_rotation = 900\n[Wheel]\nrotation = 270   # degrees\n";

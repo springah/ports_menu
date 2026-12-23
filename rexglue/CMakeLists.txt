@@ -14,9 +14,11 @@ add_library(ports_menu_rexglue STATIC
   src/keys_page.cpp
   src/overlay_menu.cpp
   src/updates_page.cpp
-  src/wheel_pages.cpp
-  src/wheel_table.cpp
   src/window_size.cpp)
+if(PMENU_REXGLUE_WHEEL)
+  target_sources(ports_menu_rexglue PRIVATE src/wheel_pages.cpp src/wheel_table.cpp)
+  target_compile_definitions(ports_menu_rexglue PUBLIC PMENU_REXGLUE_WHEEL=1)   # wheel_pages.h asks for it
+endif()
 target_compile_features(ports_menu_rexglue PUBLIC cxx_std_23)   # what the SDK's headers need
 if(WIN32)
   target_compile_definitions(ports_menu_rexglue PRIVATE _CRT_SECURE_NO_WARNINGS)   # getenv, sscanf

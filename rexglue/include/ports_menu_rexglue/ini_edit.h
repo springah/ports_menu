@@ -36,7 +36,8 @@ void IniSet(std::string& text, std::string_view section, std::string_view key, s
 
 // Takes out every line above the first section that sets `key`, with a comment on that line; no other line changes, nor does a
 // section's line with the same key. The first section is where the SDK stops reading settings by name: the first line that
-// starts with a [. Returns how many lines went.
+// starts with a [. (With a byte order mark in front of it the SDK does not see that [ and reads on, and so does this.)
+// Returns how many lines went.
 int IniRemoveTop(std::string& text, std::string_view key);
 
 }  // namespace pmenu::rexglue

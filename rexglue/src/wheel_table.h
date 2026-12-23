@@ -29,8 +29,12 @@ WheelSetting WheelLogEntry();
 
 // The game's change for this row; an empty one when it has none.
 const WheelRowChange& ChangeOf(const std::map<std::string, WheelRowChange>& changes, std::string_view id);
-// The ids in `rows` and `buttons` that are no row, as "a, b"; empty when all are.
-std::string UnknownWheelRows(const WheelHost& host);
+// Whether the force test of this id is left out: hidden itself, or the spring's when the centring row is. The SDK plays that
+// one at the centring setting, which nobody could then see or change.
+bool WheelTestHidden(const WheelHost& host, std::string_view id);
+// What in `rows` and `buttons` does not do what it says, a line of the log each: ids that are no row, and defaults that the row
+// cannot show.
+std::vector<std::string> WheelHostProblems(const WheelHost& host);
 
 // ── The buttons ──────────────────────────────────────────────────────────────
 
@@ -39,6 +43,8 @@ struct WheelButton {
   std::string label;
   std::string help;    // a sentence more for the row's help, or empty
 };
+
+inline constexpr size_t kWheelButtonCount = 22;   // the SDK's names; wheel_pages.cpp holds it against them
 
 // Every name of the setting, in the order a player looks for them; without the hidden ones when `shown_only`.
 std::vector<WheelButton> WheelButtonRows(const WheelHost& host, bool shown_only);
@@ -49,6 +55,8 @@ WheelButtonPairs ParseWheelButtons(std::string_view text);
 std::string WheelButtonOf(const WheelButtonPairs& pairs, std::string_view name);   // the last one counts; empty = none
 // `name` on `value` (empty = on none): what that name had goes, and so does any other name on that button.
 std::string WithWheelButton(WheelButtonPairs pairs, const std::string& name, const std::string& value);
+// The setting's value with `name` on no button; "auto" when none is left, or only names whose rows are hidden.
+std::string WithoutWheelButton(const WheelHost& host, const WheelButtonPairs& pairs, const std::string& name);
 
 std::string Lower(std::string s);
 

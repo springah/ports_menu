@@ -62,7 +62,7 @@ struct ButtonRow {
   const char* label;
   const char* help = "";
 };
-constexpr ButtonRow kButtons[] = {
+constexpr ButtonRow kButtons[kWheelButtonCount] = {
     {"a", "A"},
     {"b", "B"},
     {"x", "X"},
@@ -86,6 +86,7 @@ constexpr ButtonRow kButtons[] = {
     {"left", "D-pad left", kDpad},
     {"right", "D-pad right", kDpad},
 };
+static_assert(kButtons[kWheelButtonCount - 1].name != nullptr);   // as many as there are names
 
 bool Has(const Spec& row, const WheelHost& host) {
   return (host.forces || !row.force) && !ChangeOf(host.rows, row.id).hidden;
@@ -104,6 +105,36 @@ Setting InWheelSection(const char* id, const char* key, const char* label, const
   return s;
 }
 
+Setting SettingOf(const Spec& row) {
+  Setting s = InWheelSection(row.id, row.key, row.label, row.help, row.fallback);
+  if (row.step != 0) {
+    s.kind = Kind::Slider;
+    s.min = row.min;
+    s.max = row.max;
+    s.step = row.step;
+    s.unit = row.unit;
+  }
+  return s;
+}
+
+// The default the game wants, in a form the row can show: "30 %" is 30, 25 on a row of tens is its nearest step, and what is no
+// value at all leaves the row its own. `problem` says so when it is not the text the game gave.
+std::string FallbackOf(const Spec& row, const std::string& wanted, std::string* problem) {
+  if (wanted.empty()) return row.fallback;
+  const Setting s = SettingOf(row);
+  std::string number = wanted;
+  const std::string unit = s.unit.substr(std::min(s.unit.find_first_not_of(' '), s.unit.size()));
+  if (!unit.empty() && number.ends_with(unit)) number.resize(number.size() - unit.size());
+  std::string value;
+  const bool usable = Model::normalise(s, number, value);
+  if (!usable) value = row.fallback;
+  if (problem != nullptr && value != wanted) {
+    *problem = std::string(row.id) + ": the default \"" + wanted + "\" " +
+               (usable ? "is not in the form or on a step of its row" : "is no value of its row") + ", " + value + " is used";
+  }
+  return value;
+}
+
 }  // namespace
 
 const WheelRowChange& ChangeOf(const std::map<std::string, WheelRowChange>& changes, std::string_view id) {
@@ -117,17 +148,10 @@ std::vector<WheelSetting> WheelTable(const WheelHost& host) {
   for (const Spec& row : kRows) {
     if (!Has(row, host)) continue;
     const WheelRowChange& theirs = ChangeOf(host.rows, row.id);
-    Setting s = InWheelSection(row.id, row.key, row.label, row.help, row.fallback);
+    Setting s = SettingOf(row);
     s.label = Or(theirs.label, row.label);
     s.help = Or(theirs.help, row.help);
-    s.fallback = Or(theirs.fallback, row.fallback);
-    if (row.step != 0) {
-      s.kind = Kind::Slider;
-      s.min = row.min;
-      s.max = row.max;
-      s.step = row.step;
-      s.unit = row.unit;
-    }
+    s.fallback = FallbackOf(row, theirs.fallback, nullptr);
     all.push_back({std::move(s), row.cvar, row.waits});
   }
   for (const auto& [cvar, key] : kAssigned) {
@@ -153,16 +177,26 @@ WheelSetting WheelLogEntry() {
           "wheel_log"};
 }
 
-std::string UnknownWheelRows(const WheelHost& host) {
-  std::string unknown;
-  const auto add = [&unknown](const std::string& id) { unknown += (unknown.empty() ? "" : ", ") + id; };
+bool WheelTestHidden(const WheelHost& host, std::string_view id) {
+  return ChangeOf(host.rows, id).hidden || (id == "test_spring" && ChangeOf(host.rows, "wheel_centring").hidden);
+}
+
+std::vector<std::string> WheelHostProblems(const WheelHost& host) {
+  std::vector<std::string> lines;
   for (const auto& [id, change] : host.rows) {
-    const bool row = std::any_of(std::begin(kRows), std::end(kRows), [&](const Spec& r) { return id == r.id; });
-    if (!row && std::find(std::begin(kTests), std::end(kTests), id) == std::end(kTests)) add(id);
+    const auto row = std::find_if(std::begin(kRows), std::end(kRows), [&](const Spec& r) { return id == r.id; });
+    if (row != std::end(kRows)) {
+      std::string line;
+      FallbackOf(*row, change.fallback, &line);
+      if (!line.empty()) lines.push_back(std::move(line));
+    } else if (std::find(std::begin(kTests), std::end(kTests), id) == std::end(kTests)) {
+      lines.push_back("the steering wheel pages have no row \"" + id + "\": what the game wants of it is not done");
+    }
   }
   for (const auto& [name, change] : host.buttons)
-    if (std::none_of(std::begin(kButtons), std::end(kButtons), [&](const ButtonRow& b) { return name == b.name; })) add(name);
-  return unknown;
+    if (std::none_of(std::begin(kButtons), std::end(kButtons), [&](const ButtonRow& b) { return name == b.name; }))
+      lines.push_back("the Wheel buttons page has no button \"" + name + "\": what the game wants of it is not done");
+  return lines;
 }
 
 std::vector<WheelButton> WheelButtonRows(const WheelHost& host, bool shown_only) {
@@ -207,6 +241,13 @@ std::string WithWheelButton(WheelButtonPairs pairs, const std::string& name, con
   std::string text;
   for (const auto& [n, v] : pairs) text += (text.empty() ? "" : " ") + n + ":" + v;
   return text;
+}
+
+std::string WithoutWheelButton(const WheelHost& host, const WheelButtonPairs& pairs, const std::string& name) {
+  const std::string left = WithWheelButton(pairs, name, "");
+  const WheelButtonPairs rest = ParseWheelButtons(left);
+  const bool any = std::any_of(rest.begin(), rest.end(), [&](const auto& p) { return !ChangeOf(host.buttons, p.first).hidden; });
+  return any ? left : "auto";
 }
 
 }  // namespace pmenu::rexglue
