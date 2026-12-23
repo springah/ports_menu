@@ -7,7 +7,7 @@ One screen: a flat list on the left (categories such as Display, Sound, Controls
 achievements list or an updates page; actions such as Quit), and the rows of the highlighted entry on the right.
 It works with a pad alone (D-pad or stick, A, B, LB / RB), with the keyboard, and with the mouse.
 
-Licence: not chosen yet. Until the owner picks one, no licence is granted.
+Licence: BSD 3-Clause, see `LICENSE`.
 
 ## Rules the library keeps
 
