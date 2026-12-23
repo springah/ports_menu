@@ -1,5 +1,5 @@
 // IniFile: an ini file edited in place. The line rules (sections, '=' pairs, '#' / ';' comments at the start of a
-// line or after whitespace, first line wins, quotes stripped) follow the owner's settings screen in one of his ports.
+// line or after whitespace, first line wins, quotes stripped) are the usual ones, so a file written by hand reads the same.
 #include "ports_menu/ports_menu.h"
 
 #include <cctype>
