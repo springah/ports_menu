@@ -1,5 +1,7 @@
 // Unit tests for the model, the ini editing, the shortcut / input contract, what the menu remembers and where things are
-// drawn; no window, no picture.
+// drawn; no window. Whether the marks of a row can be seen is measured in pictures the software renderer makes.
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -10,6 +12,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"   // the tests look up the library's windows to check their sizes and places
 #include "ports_menu/ports_menu.h"
+#include "soft_raster.h"
 
 using namespace pmenu;
 
@@ -2037,6 +2040,91 @@ static void test_tiny_windows() {
   CHECK(drawn_window("##entries")->Size.x == 210.0f);   // and is itself again afterwards
 }
 
+// Every mark of a row can be seen, on the highlighted row and off it, whatever colours the host gives.
+static float light_of(uint32_t c) {
+  const auto lin = [&](int shift) {
+    const float v = float((c >> shift) & 0xFF) / 255.0f;
+    return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+  };
+  return 0.2126f * lin(0) + 0.7152f * lin(8) + 0.0722f * lin(16) + 0.05f;
+}
+// The strongest contrast to the pixel at `from` in a box of the picture.
+static float strongest(const testhost::Canvas& c, ImVec2 from, ImVec2 a, ImVec2 b) {
+  const auto at = [&](int x, int y) { return light_of(c.pixels()[size_t(y) * size_t(c.width()) + size_t(x)]); };
+  const float row = at((int)from.x, (int)from.y);
+  float best = 1.0f;
+  for (int y = (int)a.y; y < (int)b.y; ++y)
+    for (int x = (int)a.x; x < (int)b.x; ++x) best = std::max(best, std::max(at(x, y), row) / std::min(at(x, y), row));
+  return best;
+}
+static void test_marks_seen() {
+  std::vector<std::pair<const char*, Theme>> themes(4);
+  themes[0].first = "default";
+  themes[1].first = "light, the frames as the highlight";
+  Theme& light = themes[1].second;
+  light.window_bg = ImVec4(0.93f, 0.93f, 0.92f, 1.0f);
+  light.frame_bg = light.selected_bg = ImVec4(0.74f, 0.80f, 0.88f, 1.0f);
+  light.text = ImVec4(0.08f, 0.08f, 0.10f, 1.0f);
+  themes[2].first = "dark, the frames as the window";
+  themes[2].second.frame_bg = themes[2].second.window_bg;
+  themes[3].first = "the frames, the highlight and the accent all one";
+  Theme& one = themes[3].second;
+  one.frame_bg = one.selected_bg = one.dim = one.accent;
+
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
+  for (const auto& named : themes) {
+    const char* const name = named.first;
+    const Theme& theme = named.second;
+    Model m;
+    m.add({"off", "Off", "", Kind::Toggle, "false", {}, 0, 0, 1, "", When::Now, "", "", nullptr});
+    m.add({"on", "On", "", Kind::Toggle, "true", {}, 0, 0, 1, "", When::Now, "", "", nullptr});
+    m.add({"zero", "Zero", "", Kind::Slider, "0", {}, 0, 100, 5, "", When::Now, "", "", nullptr});
+    m.add({"star", " ", "", Kind::Toggle, "false", {}, 0, 0, 1, "", When::NextStart, "", "", nullptr});
+    m.add({"key", "Key", "", Kind::KeyBind, "Space", {}, 0, 0, 1, "", When::Now, "", "", nullptr});
+    m.add({"one", "One", "", Kind::Choice, "a", {{"a", " "}}, 0, 0, 1, "", When::Now, "", "", nullptr});
+    Menu menu(m, nullptr, Hooks(), theme);
+    bool enabled = true;
+    menu.add_category("One", [&] {
+      std::vector<Row> rows;
+      for (const char* id : {"off", "on", "zero", "star", "key", "one"}) {
+        rows.push_back(Row::setting(id));
+        rows.back().enabled = [&] { return enabled; };
+      }
+      return rows;
+    });
+    menu.open();
+    // row `cursor` highlighted, -1: none, the cursor is in the list; -2: none, and every row disabled
+    for (int cursor = -2; cursor < 6; ++cursor) {
+      enabled = cursor != -2;
+      if (cursor == 0) menu.nav(Nav::Right);
+      if (cursor > 0) menu.nav(Nav::Down);
+      if (cursor == 4) menu.begin_capture("key");
+      draw_frame(menu);
+      draw_frame(menu);
+      testhost::Canvas c(1280, 720);
+      c.render(ImGui::GetDrawData());
+      const ImGuiWindow* rows = drawn_window("##rows");
+      CHECK(rows != nullptr);
+      if (!rows) return;
+      const auto seen = [&](const char* mark, int row, float x0, float x1, float from, float least) {
+        const float y = rows->Pos.y + 42.0f * float(row) + 4.0f;   // the default Theme's sizes at 1280 x 720
+        const float got = strongest(c, ImVec2(rows->Pos.x + from, y + 11.0f), ImVec2(rows->Pos.x + x0, y), ImVec2(rows->Pos.x + x1, y + 22.0f));
+        CHECK(got >= least);
+        if (got < least) std::printf("     %s, theme \"%s\", cursor %d: contrast %.2f\n", mark, name, cursor, got);
+      };
+      const float va = theme.label_width, vb = rows->Size.x - 8.0f;
+      seen("the empty box", 0, va, va + 3.0f, va - 5.0f, 1.3f);
+      seen("the ticked box", 1, va, va + 3.0f, va - 5.0f, 1.3f);
+      seen("the tick", 1, va + 5.0f, va + 21.0f, va + 3.0f, 2.0f);
+      seen("the slider's empty track", 2, vb - 3.0f, vb, vb + 3.0f, 1.3f);
+      seen("the star", 3, 9.0f, 30.0f, 200.0f, 2.0f);
+      if (cursor == 4) seen("the key prompt", 4, va + 8.0f, va + 100.0f, vb - 10.0f, 2.0f);
+      seen("the arrow at the end", 5, va + 4.0f, va + 14.0f, va + 40.0f, 1.3f);
+      menu.cancel_capture();
+    }
+  }
+}
+
 int main() {
   ImGui::CreateContext();
   test_ini_byte_order_mark();
@@ -2079,6 +2167,7 @@ int main() {
   test_disabled_setting();
   test_off_step();
   test_latch_limit();
+  test_marks_seen();
   test_tiny_windows();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;

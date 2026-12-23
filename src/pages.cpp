@@ -284,26 +284,35 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
       ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
       scroll_to_cursor_ = false;
     }
-    if (is_cursor && ctx.focused) dl->AddRectFilled(a, b, col(t.selected_bg), t.frame_rounding * s);
-    else if (hovered && focusable(menu, r)) dl->AddRectFilled(a, b, col(t.selected_bg, 0.5f), t.frame_rounding * s);
+    const float lit = is_cursor && ctx.focused ? 1.0f : hovered && focusable(menu, r) ? 0.5f : 0.0f;
+    if (lit > 0.0f) dl->AddRectFilled(a, b, col(t.selected_bg, lit), t.frame_rounding * s);
+    // what the marks of this row lie on: the row itself, and its value's frame
+    const ImVec4 row_bg = detail::over(t.selected_bg, t.window_bg, lit), frame_bg = detail::over(t.frame_bg, row_bg);
     if (is_cursor && ctx.focused) detail::cursor_outline(dl, a, b, t, s);
 
     // the label
     std::string label = st ? st->label : r.label;
     const bool to_read = r.type == Row::Type::Text || r.type == Row::Type::Progress;
-    const ImU32 label_col = col(enabled && !to_read ? t.text : t.dim);
+    const ImU32 label_col = col(enabled && !to_read ? t.text : detail::seen_on(t.dim, row_bg));
     const float pad = 8.0f * s;
     detail::text_in(dl, ImVec2(a.x + pad, a.y), ImVec2(a.x + label_w - pad, b.y), label_col, label.c_str());
     if (st && (st->when == When::NextStart || m.waits_for_restart(st->id))) {
       any_star = true;
       const float lw = std::min(ImGui::CalcTextSize(label.c_str()).x, label_w - 2 * pad);
-      dl->AddText(ImVec2(a.x + pad + lw + 3.0f * s, a.y + (row_h - fs) * 0.5f), col(t.marker), "*");
+      dl->AddText(ImVec2(a.x + pad + lw + 3.0f * s, a.y + (row_h - fs) * 0.5f), col(detail::seen_on(t.marker, row_bg)), "*");
     }
 
     // the value
     const ImVec2 va(a.x + label_w, a.y + 2.0f * s), vb(b.x - pad, b.y - 2.0f * s);
     const float fr = t.frame_rounding * s;
-    const ImU32 frame = col(t.frame_bg), txt = col(enabled ? t.text : t.dim);
+    const ImU32 frame = col(t.frame_bg), txt = col(enabled ? t.text : detail::seen_on(t.dim, frame_bg));
+    const auto bar = [&](float part, bool empty_too) {   // the slider's and the progress row's
+      dl->AddRectFilled(va, vb, frame, fr);
+      const ImVec4 fill(t.accent.x, t.accent.y, t.accent.z, t.accent.w * 0.55f);
+      if (part > 0.0f || empty_too)
+        dl->AddRectFilled(va, ImVec2(va.x + (vb.x - va.x) * part, vb.y), col(detail::seen_on(fill, frame_bg, detail::kFillContrast)), fr);
+      detail::edge_if_lost(dl, va, vb, t, frame_bg, row_bg, s);
+    };
     if (st) {
       const std::string& v = m.get(st->id);
       switch (st->kind) {
@@ -311,7 +320,9 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
           const float box = vb.y - va.y;
           const ImVec2 ba(va.x, va.y), bb(va.x + box, va.y + box);
           dl->AddRectFilled(ba, bb, frame, fr);
-          if (v == "true") ImGui::RenderCheckMark(dl, ImVec2(ba.x + box * 0.2f, ba.y + box * 0.2f), col(t.accent), box * 0.6f);
+          detail::edge_if_lost(dl, ba, bb, t, frame_bg, row_bg, s);
+          if (v == "true")
+            ImGui::RenderCheckMark(dl, ImVec2(ba.x + box * 0.2f, ba.y + box * 0.2f), col(detail::seen_on(t.accent, frame_bg)), box * 0.6f);
           break;
         }
         case Kind::Choice: {
@@ -321,9 +332,9 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
           for (int c = 0; c < (int)all.size(); ++c)
             if (all[c].value == v) at = c;
           const float aw = ImGui::CalcTextSize("<").x + 10.0f * s;
-          dl->AddText(ImVec2(va.x + 6.0f * s, a.y + (row_h - fs) * 0.5f), col(at > 0 ? t.text : t.dim, at > 0 ? 1.0f : 0.4f), "<");
-          dl->AddText(ImVec2(vb.x - aw + 4.0f * s, a.y + (row_h - fs) * 0.5f),
-                      col(at + 1 < (int)all.size() ? t.text : t.dim, at + 1 < (int)all.size() ? 1.0f : 0.4f), ">");
+          const ImU32 no_more = col(detail::seen_on(ImVec4(t.dim.x, t.dim.y, t.dim.z, t.dim.w * 0.4f), frame_bg, detail::kFaintContrast));
+          dl->AddText(ImVec2(va.x + 6.0f * s, a.y + (row_h - fs) * 0.5f), at > 0 ? col(t.text) : no_more, "<");
+          dl->AddText(ImVec2(vb.x - aw + 4.0f * s, a.y + (row_h - fs) * 0.5f), at + 1 < (int)all.size() ? col(t.text) : no_more, ">");
           detail::text_in(dl, ImVec2(va.x + aw, a.y), ImVec2(vb.x - aw, b.y), txt, m.shown(st->id).c_str(), 0.5f);
           if (click_l || click_r) {
             const float mx = ImGui::GetIO().MousePos.x;
@@ -339,9 +350,8 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
           break;
         }
         case Kind::Slider: {
-          dl->AddRectFilled(va, vb, frame, fr);
           const float f = st->max > st->min ? float(m.get_int(st->id) - st->min) / float(st->max - st->min) : 0.0f;
-          dl->AddRectFilled(va, ImVec2(va.x + (vb.x - va.x) * f, vb.y), col(t.accent, 0.55f), fr);
+          bar(f, true);
           detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), txt, m.shown(st->id).c_str(), 0.5f);
           if ((click_l || (enabled && hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))) && ImGui::GetIO().MousePos.x >= va.x) {
             put_cursor(i);
@@ -353,7 +363,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
         case Kind::KeyBind: {
           dl->AddRectFilled(va, vb, frame, fr);
           const bool capturing = menu.capturing_key() && is_cursor;
-          if (capturing) detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), col(t.marker), "Press a key (Esc cancels)");
+          if (capturing) detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), col(detail::seen_on(t.marker, frame_bg)), "Press a key (Esc cancels)");
           else detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), txt, m.shown(st->id).c_str());
           break;
         }
@@ -365,19 +375,18 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
       if (st->kind == Kind::Toggle && click_r) put_cursor(i);
     } else if (r.type == Row::Type::Text) {
       const std::string v = r.value ? r.value() : std::string();
-      detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), col(detail::tone_colour(t, r.tone)), v.c_str());
+      detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), col(detail::seen_on(detail::tone_colour(t, r.tone), row_bg)), v.c_str());
     } else if (r.type == Row::Type::Progress) {
       const float f = r.fraction ? r.fraction() : 0.0f;
       const float full = f > 0.0f ? std::min(f, 1.0f) : 0.0f;   // also for a NaN (0 of 0 bytes)
-      dl->AddRectFilled(va, vb, frame, fr);
-      if (full > 0.0f) dl->AddRectFilled(va, ImVec2(va.x + (vb.x - va.x) * full, vb.y), col(t.accent, 0.55f), fr);
+      bar(full, false);
       if (r.value) detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), txt, r.value().c_str(), 0.5f);
     } else if (r.type == Row::Type::Capture) {   // looks like a key row
       dl->AddRectFilled(va, vb, frame, fr);
       const bool waiting = menu.capturing() && is_cursor;
       std::string v = waiting ? r.capture.prompt : r.value ? r.value() : std::string();
       if (v.empty()) v = "(none)";
-      detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), waiting ? col(t.marker) : txt, v.c_str());
+      detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), waiting ? col(detail::seen_on(t.marker, frame_bg)) : txt, v.c_str());
       if (click_l && enabled) {
         put_cursor(i);
         activate(menu, r, 1);
@@ -421,7 +430,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
   ImGui::PopClipRect();
   if (any_star) {
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - line);
-    ImGui::TextColored(t.marker, "*");
+    ImGui::TextColored(detail::seen_on(t.marker, t.window_bg), "*");
     ImGui::SameLine();
     ImGui::TextColored(t.dim, "takes effect at the next start");
   }
@@ -610,9 +619,10 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
       dl->AddRectFilled(a, b, col(t.selected_bg), t.frame_rounding * s);
       if (ctx.focused) detail::cursor_outline(dl, a, b, t, s);
     }
+    const ImVec4 row_bg = detail::over(t.selected_bg, t.window_bg, i == sel_ ? 1.0f : 0.0f);
     const float ty = a.y + (row_h - fs) * 0.5f;
-    const ImU32 c = col(it.done ? t.text : ImVec4(0.72f, 0.72f, 0.72f, 1.0f));
-    dl->AddText(ImVec2(a.x + 6.0f * s, ty), col(it.done ? t.good : t.dim), it.done ? "[x]" : "[ ]");
+    const ImU32 c = col(it.done ? t.text : detail::seen_on(ImVec4(0.72f, 0.72f, 0.72f, 1.0f), row_bg));
+    dl->AddText(ImVec2(a.x + 6.0f * s, ty), col(detail::seen_on(it.done ? t.good : t.dim, row_bg)), it.done ? "[x]" : "[ ]");
     float x = a.x + 46.0f * s;
     if (it.icon.valid()) {
       dl->AddImage(ImTextureRef(it.icon.texture), ImVec2(x, a.y + (row_h - icon) * 0.5f), ImVec2(x + icon, a.y + (row_h + icon) * 0.5f),
@@ -627,7 +637,7 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
     } else {
       const float top = a.y + (row_h - two_lines) * 0.5f, bot = top + two_lines;
       detail::text_in(dl, ImVec2(x, top), ImVec2(tx, top + fs), c, it.title.c_str());
-      detail::text_in(dl, ImVec2(x, bot - fs), ImVec2(tx, bot), col(t.dim), it.second.c_str());
+      detail::text_in(dl, ImVec2(x, bot - fs), ImVec2(tx, bot), col(detail::seen_on(t.dim, row_bg)), it.second.c_str());
     }
     ImGui::PopID();
   }

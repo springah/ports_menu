@@ -59,7 +59,8 @@ if(PMENU_BUILD_TESTHOST)
     "${PMENU_IMGUI_DIR}/imgui_widgets.cpp")
   target_include_directories(pmenu_imgui PUBLIC "${PMENU_IMGUI_DIR}")
 
-  add_executable(pmenu_unit_tests tests/unit_tests.cpp)
+  add_executable(pmenu_unit_tests tests/unit_tests.cpp testhost/soft_raster.cpp)
+  target_include_directories(pmenu_unit_tests PRIVATE testhost)
   target_link_libraries(pmenu_unit_tests PRIVATE ports_menu pmenu_imgui)
   # of rexglue/ the files that need nothing of the SDK
   add_executable(pmenu_ini_edit_tests tests/ini_edit_tests.cpp rexglue/src/ini_edit.cpp)
