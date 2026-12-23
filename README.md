@@ -1,11 +1,16 @@
 # ports_menu
 
 An in-game settings menu drawn with Dear ImGui, meant to be shared by several game ports so that they look and
-behave the same. Working name.
+behave the same.
 
 One screen: a flat list on the left (categories such as Display, Sound, Controls and Debug; pages such as an
 achievements list or an updates page; actions such as Quit), and the rows of the highlighted entry on the right.
 It works with a pad alone (D-pad or stick, A, B, LB / RB), with the keyboard, and with the mouse.
+
+The menu itself needs only Dear ImGui and a C++17 compiler. A second part, in `rexglue/`, is optional and only for games
+on the ReXGlue SDK.
+
+There are no version tags yet: pin a commit, because `main` may change.
 
 Licence: BSD 3-Clause, see `LICENSE`.
 
@@ -115,6 +120,11 @@ The folder `rexglue/` is a second, optional library, `ports_menu_rexglue`, for g
 games need around the menu and would otherwise each keep a copy of. The first library does not know of it, and a game that
 is not on the SDK never builds it.
 
+The SDK is the fork at https://github.com/springah/rexglue-sdk, branch `unified/main` (not its default branch, and not the
+original rexglue-sdk, which lacks calls this part needs). All of `rexglue/`, the steering wheel pages too, compiles against
+its commit `ccf0406`. Without the wheel pages the older `2d9d501` is enough. The SDK brings its own Dear ImGui and SDL3 as
+submodules.
+
 | Header (`ports_menu_rexglue/`) | What it has |
 |---|---|
 | `overlay_menu.h` | `OverlayMenu`: the menu's life on the SDK's ImGui overlay, the input claim, the achievements requests, the unlock notice, saving before the game ends. Start here: its top says who calls what, and when |
@@ -127,11 +137,12 @@ is not on the SDK never builds it.
 | `input_reader.h` | keyboard, mouse and pads as the menu reads them, and the test script |
 | `ini_edit.h` | one key of an ini file changed in place, by the rules the ports read theirs with |
 
-How a second game takes it:
+How a game takes it:
 
 1. In its CMake file, after the SDK has been added: set `PMENU_IMGUI_TARGET` (the SDK's `imgui`) and
-   `PMENU_REXGLUE_TARGETS` (`rex::runtime`), `add_subdirectory` this folder, link `ports_menu_rexglue` and, as before, the
-   SDK (on Linux this library takes only its headers, so that it does not bring a second SDL into the game).
+   `PMENU_REXGLUE_TARGETS` (`rex::runtime`), `add_subdirectory` the top folder of this repository (not
+   `rexglue/`), link `ports_menu_rexglue` and, as before, the SDK (on Linux this library takes only its headers, so that
+   it does not bring a second SDL into the game).
 2. Its own code: the table of settings (label, values, default, ini key, what a change does), which rows are on which page,
    the rows of the keys page, and the words that name the game.
 3. An `OverlayHost`: window, drawer, input system, baked fonts, how to quit, how to run something later on the UI thread.
@@ -150,7 +161,7 @@ fast machine: 100 is a slow picture, 600 one the menu gives up on.
 
 It needs an SDK with `InputSystem::SetKeyboardClaimedCallback` and `InputSystem::GetRawState`, and a C++23 compiler, as the
 SDK does. The steering wheel pages need more of it, so they are only built for a game that sets `PMENU_REXGLUE_WHEEL` to
-`ON` before it adds this folder: `rex/input/wheel.h` with the set-up and test types, and in `InputSystem`
+`ON` before it adds this library: `rex/input/wheel.h` with the set-up and test types, and in `InputSystem`
 `GetWheelSetupInfo`, `WheelCaptureStart`, `WheelCapturePoll`, `WheelCaptureCancel`, `GetWheelFFTestInfo` and `WheelFFTest`.
 
 ## Building
@@ -160,28 +171,44 @@ project that builds ImGui already, the name of that target (`PMENU_IMGUI_TARGET`
 game's one ImGui is then the only one in the program). Nothing of ImGui or SDL is kept here. Added by a game, only the
 library is built, not the test host.
 
-Windows (clang, Ninja, below-normal priority, 4 jobs):
+To build it by itself, with the tests and the test host, get the sources of:
 
-    build_windows.cmd <folder with imgui.h> [<SDL3 source folder, for the window mode>]
+- Dear ImGui, https://github.com/ocornut/imgui: always needed. Tried with the tag `v1.92.5`.
+- SDL3, https://github.com/libsdl-org/SDL: only for the test host's window mode; the library and the tests do without.
+  Tried with commit `8bf3b72` (3.5.0, in development).
 
-Linux:
+Windows. Install Visual Studio or its Build Tools with the C++ tools (x64), LLVM (clang), CMake 3.20 or newer, and Ninja
+(on the `PATH`). Then, in this folder (clang, below-normal priority, 4 jobs):
+
+    .\build_windows.cmd <folder with imgui.h> [<SDL3 source folder, for the window mode>]
+    ctest --test-dir build
+
+Linux. Install clang, CMake 3.20 or newer, and Ninja (on Ubuntu the packages `clang`, `cmake` and `ninja-build`). Then:
 
     cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DPMENU_IMGUI_DIR=<folder with imgui.h>
     cmake --build build -j 4
+    ctest --test-dir build
+
+For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first line; SDL's
+`docs/README-linux.md` lists the packages it needs.
+
+`ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
+passed, 0 tests failed out of 17".
 
 ## The test host
 
 `pmenu_host` runs the menu with made-up settings over a moving stand-in for a game picture.
 
     pmenu_host --script testhost/scripts/<name>.txt --out <folder>    scripted, with a picture per "shot"
+                                                                       (the folder has to exist)
     pmenu_host --window                                                an SDL3 window (built with PMENU_SDL3_DIR)
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
-needs no GPU and sends nothing to any window. `ctest` in the build folder runs the unit tests and every script. (Of
-`rexglue/` only the ini editing, the store and the wheel pages are tested here, the last two over a stand-in for the SDK
-calls they make (`tests/fake_sdk`); the rest needs the SDK and has been tried in
-the two games that use it: by script, on Windows, and one of them on Linux with a software renderer. Never by hand, with a
-real pad or wheel, or on a Steam Deck. The wheel pages were tried in one game before they came here, not since.)
+needs no GPU and sends nothing to any window. (Of `rexglue/` only the ini editing,
+the store and the wheel pages are tested here, the last two over a stand-in for the SDK calls they make
+(`tests/fake_sdk`); the rest needs the SDK and has been tried in the two games that use it: by script, on Windows, and one
+of them on Linux with a software renderer. Never by hand, with a real pad or wheel, or on a Steam Deck. The wheel pages
+were tried in one game before they came here, not since.)
 Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|right|a|b|lb|rb|x> [n]`,
 `press <pad buttons> [frames]`, `hold` / `release`, `key <ImGui key name> [frames]`, `frames`, `wait`, `notice`,
 `icons on|off`, `rule`, `legacy-key`, `pause-hook on|off` (builds the menu again with or without the pause hook; the
