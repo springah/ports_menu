@@ -1,0 +1,177 @@
+// Tests for rexglue/src/wheel_table.cpp: the settings of the steering wheel pages, the rows a game leaves out or words its own
+// way, and the text of the `buttons` setting. Nothing of the SDK, so nothing of the pages themselves.
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "wheel_table.h"
+
+using namespace pmenu;
+using namespace pmenu::rexglue;
+
+static int g_checks = 0, g_fails = 0;
+#define CHECK(cond)                                               \
+  do {                                                            \
+    ++g_checks;                                                   \
+    if (!(cond)) {                                                \
+      ++g_fails;                                                  \
+      std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
+    }                                                             \
+  } while (0)
+
+using Ids = std::vector<std::string>;
+
+static const WheelSetting* find(const std::vector<WheelSetting>& all, const std::string& id) {
+  for (const WheelSetting& s : all)
+    if (s.setting.id == id) return &s;
+  return nullptr;
+}
+
+static void test_table() {
+  // id, ini key, the SDK's setting, default: what is in players' files and must not move
+  const char* const expected[][4] = {
+      {"wheel_enabled", "enabled", "wheel", "true"},
+      {"wheel_rotation", "rotation", "wheel_rotation", "270"},
+      {"wheel_force_feedback", "force_feedback", "wheel_force_feedback", "true"},
+      {"wheel_strength", "force_feedback_strength", "wheel_force_feedback_strength", "100"},
+      {"wheel_centring", "force_feedback_centring", "wheel_force_feedback_centring", "100"},
+      {"wheel_dead_zone", "force_feedback_dead_zone", "wheel_force_feedback_dead_zone", "0"},
+      {"wheel_light_steering", "force_feedback_light_steering", "wheel_force_feedback_light_steering", "true"},
+      {"wheel_flip_push", "force_feedback_flip_push", "wheel_force_feedback_flip_push", "false"},
+      {"wheel_steering_axis", "steering_axis", "wheel_steering_axis", "auto"},
+      {"wheel_accelerator_axis", "accelerator_axis", "wheel_accelerator_axis", "auto"},
+      {"wheel_brake_axis", "brake_axis", "wheel_brake_axis", "auto"},
+      {"wheel_buttons", "buttons", "wheel_buttons", "auto"},
+  };
+  const std::vector<WheelSetting> all = WheelTable({});
+  CHECK(all.size() == std::size(expected));
+  for (size_t i = 0; i < std::min(all.size(), std::size(expected)); ++i) {
+    const Setting& s = all[i].setting;
+    CHECK(s.id == expected[i][0] && s.section == "Wheel" && s.key == expected[i][1]);
+    CHECK(all[i].cvar == std::string(expected[i][2]) && s.fallback == expected[i][3]);
+    std::string out;
+    CHECK(Model::normalise(s, s.fallback, out) && out == s.fallback);
+    CHECK(!s.apply && !s.waits && s.when == When::Now);
+  }
+  const auto range = [&](const char* id, int min, int max, int step, const char* unit) {
+    const WheelSetting* s = find(all, id);
+    return s != nullptr && s->setting.kind == Kind::Slider && s->setting.min == min && s->setting.max == max &&
+           s->setting.step == step && s->setting.unit == unit;
+  };
+  CHECK(range("wheel_rotation", 90, 1440, 10, " degrees") && range("wheel_strength", 0, 400, 10, " %"));
+  CHECK(range("wheel_centring", 0, 200, 10, " %") && range("wheel_dead_zone", 0, 25, 1, " %"));
+  for (const WheelSetting& s : all) {
+    using Waits = WheelSetting::Waits;
+    CHECK(s.waits == (s.setting.id == "wheel_enabled"          ? Waits::ForWheel
+                      : s.setting.id == "wheel_force_feedback" ? Waits::ForForces
+                                                               : Waits::Never));
+  }
+  const WheelSetting log = WheelLogEntry();
+  CHECK(log.setting.id == "wheel_log" && log.setting.section == "Wheel" && log.setting.key == "log" && log.setting.fallback == "false");
+  CHECK(log.cvar == std::string("wheel_log") && log.setting.kind == Kind::Toggle);
+}
+
+// The menu's model over the table: what a file has comes in and goes out as it is, a captured value too.
+static void test_model() {
+  Model model;
+  for (WheelSetting& s : WheelTable({})) model.add(std::move(s.setting));
+  std::map<std::string, std::string> file = {{"rotation", "900"}, {"brake_axis", "1DD2:100C/1+"}, {"enabled", "false"}};
+  std::vector<Change> written;
+  CallbackStore store(
+      [&](const std::string& section, const std::string& key, std::string& value) {
+        const auto it = file.find(key);
+        if (section != "Wheel" || it == file.end()) return false;
+        value = it->second;
+        return true;
+      },
+      [&](const std::vector<Change>& changes, std::string*) {
+        written = changes;
+        return true;
+      });
+  model.load(store);
+  CHECK(model.get("wheel_rotation") == "900" && model.get("wheel_brake_axis") == "1DD2:100C/1+" && !model.get_bool("wheel_enabled"));
+  CHECK(model.get("wheel_strength") == "100" && model.get("wheel_buttons") == "auto" && !model.unsaved());
+  CHECK(model.set("wheel_buttons", "a:0 b:1DD2:100C/3") && model.set("wheel_brake_axis", "auto") && model.save(store));
+  CHECK(written.size() == 2);
+  for (const Change& c : written)
+    CHECK(c.section == "Wheel" && (c.key == "buttons" ? c.value == "a:0 b:1DD2:100C/3" : c.key == "brake_axis" && c.value == "auto"));
+}
+
+static void test_rows() {
+  const Ids every = {"wheel_enabled",  "wheel_rotation",  "wheel_force_feedback", "wheel_strength",
+                     "wheel_centring", "wheel_dead_zone", "wheel_light_steering", "wheel_flip_push"};
+  CHECK(WheelRowIds({}) == every);
+
+  WheelHost host;
+  host.rows["wheel_light_steering"].hidden = true;
+  host.rows["wheel_centring"].hidden = true;
+  host.rows["wheel_dead_zone"].hidden = true;
+  host.rows["wheel_flip_push"] = {"Reverse the forces", "Turns every force around."};
+  host.rows["wheel_enabled"].fallback = "false";
+  host.rows["test_spring"].hidden = true;
+  CHECK(WheelRowIds(host) == Ids({"wheel_enabled", "wheel_rotation", "wheel_force_feedback", "wheel_strength", "wheel_flip_push"}));
+  const std::vector<WheelSetting> all = WheelTable(host);
+  CHECK(all.size() == 9 && find(all, "wheel_centring") == nullptr && find(all, "wheel_buttons") != nullptr);
+  const std::vector<WheelSetting> plain = WheelTable({});
+  if (const WheelSetting *flip = find(all, "wheel_flip_push"), *was = find(plain, "wheel_flip_push"); flip != nullptr && was != nullptr) {
+    CHECK(flip->setting.label == "Reverse the forces" && flip->setting.help == "Turns every force around.");
+    CHECK(flip->setting.fallback == "false" && flip->setting.key == was->setting.key && flip->cvar == std::string(was->cvar));
+  }
+  if (const WheelSetting *on = find(all, "wheel_enabled"), *was = find(plain, "wheel_enabled"); on != nullptr && was != nullptr)
+    CHECK(on->setting.fallback == "false" && on->setting.label == was->setting.label && on->setting.help == was->setting.help);
+  CHECK(UnknownWheelRows(host).empty() && UnknownWheelRows({}).empty());
+
+  WheelHost quiet;
+  quiet.forces = false;
+  CHECK(WheelRowIds(quiet) == Ids({"wheel_enabled", "wheel_rotation"}) && WheelTable(quiet).size() == 6);
+
+  host.rows["wheel_rotatoin"].hidden = true;
+  host.rows["wheel_buttons"].hidden = true;   // the page itself cannot be left out
+  host.buttons["gear7"].hidden = true;
+  CHECK(UnknownWheelRows(host) == "wheel_buttons, wheel_rotatoin, gear7");
+  CHECK(find(WheelTable(host), "wheel_buttons") != nullptr);
+}
+
+static void test_button_rows() {
+  const std::vector<WheelButton> every = WheelButtonRows({}, true);
+  std::set<std::string> names;
+  for (const WheelButton& b : every) names.insert(b.name);
+  CHECK(every.size() == 22 && names.size() == 22 && every.front().label == "A" && every.back().name == "right");
+
+  WheelHost host;
+  host.buttons["x"] = {"Handbrake (X)", "Also in the menus."};
+  host.buttons["gear1"] = {"First", "", "", true};
+  const std::vector<WheelButton> shown = WheelButtonRows(host, true), all = WheelButtonRows(host, false);
+  CHECK(shown.size() == 21 && all.size() == 22);
+  CHECK(shown[2].name == "x" && shown[2].label == "Handbrake (X)" && shown[2].help == "Also in the menus.");
+  CHECK(std::none_of(shown.begin(), shown.end(), [](const WheelButton& b) { return b.name == "gear1"; }));
+  CHECK(shown[8].name == "gear2" && shown[8].help == "For a shifter with a place for each gear.");
+}
+
+static void test_button_text() {
+  const WheelButtonPairs pairs = ParseWheelButtons("A:0, b=1;x:1DD2:100C/3\tstray a:7 :9");
+  CHECK(pairs.size() == 5 && WheelButtonOf(pairs, "a") == "7" && WheelButtonOf(pairs, "b") == "1");
+  CHECK(WheelButtonOf(pairs, "x") == "1DD2:100C/3" && WheelButtonOf(pairs, "y").empty());
+  CHECK(ParseWheelButtons("").empty() && ParseWheelButtons("auto").empty());
+
+  const WheelButtonPairs two = ParseWheelButtons("a:0 b:1 x:1DD2:100C/3");
+  CHECK(WithWheelButton(two, "y", "5") == "a:0 b:1 x:1DD2:100C/3 y:5");
+  CHECK(WithWheelButton(two, "b", "5") == "a:0 x:1DD2:100C/3 b:5");
+  CHECK(WithWheelButton(two, "b", "0") == "x:1DD2:100C/3 b:0");              // taken from a
+  CHECK(WithWheelButton(two, "b", "1dd2:100c/3") == "a:0 b:1dd2:100c/3");   // the same button in small letters
+  CHECK(WithWheelButton(two, "b", "") == "a:0 x:1DD2:100C/3");
+  CHECK(WithWheelButton(ParseWheelButtons("a:0"), "a", "").empty());
+}
+
+int main() {
+  test_table();
+  test_model();
+  test_rows();
+  test_button_rows();
+  test_button_text();
+  std::printf("%d checks, %d failed\n", g_checks, g_fails);
+  return g_fails ? 1 : 0;
+}

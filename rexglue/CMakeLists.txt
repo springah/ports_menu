@@ -14,6 +14,8 @@ add_library(ports_menu_rexglue STATIC
   src/keys_page.cpp
   src/overlay_menu.cpp
   src/updates_page.cpp
+  src/wheel_pages.cpp
+  src/wheel_table.cpp
   src/window_size.cpp)
 target_compile_features(ports_menu_rexglue PUBLIC cxx_std_23)   # what the SDK's headers need
 if(WIN32)

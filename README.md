@@ -121,6 +121,7 @@ is not on the SDK never builds it.
 | `cvar_settings.h` | settings over the SDK's cvars, and a store that changes the port's ini file in place |
 | `keys_page.h` | the keyboard keys page over the `keybind_*` cvars, and the SDK's names for keys |
 | `achievements_page.h` | the list the SDK's AchievementManager keeps |
+| `wheel_pages.h` | the steering wheel pages over the SDK's `wheel_*` settings: the settings, pedals and buttons set by pressing them, live readings, a force test. A game leaves rows out and gives its own words |
 | `updates_page.h` | "Check now" and what follows; how to ask, install and open a page is the host's |
 | `window_size.h` | a window size that works on the running game |
 | `input_reader.h` | keyboard, mouse and pads as the menu reads them, and the test script |
@@ -175,9 +176,9 @@ Linux:
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
 needs no GPU and sends nothing to any window. `ctest` in the build folder runs the unit tests and every script. (Of
-`rexglue/` only the ini editing is tested here; the rest needs the SDK and has been tried in the two games that use it:
-by script, on Windows, and one of them on Linux with a software renderer. Never by hand, with a real pad or wheel, or on
-a Steam Deck.)
+`rexglue/` only the ini editing and the wheel pages' table are tested here; the rest needs the SDK and has been tried in
+the two games that use it: by script, on Windows, and one of them on Linux with a software renderer. Never by hand, with a
+real pad or wheel, or on a Steam Deck. The wheel pages were tried in one game before they came here, not since.)
 Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|right|a|b|lb|rb|x> [n]`,
 `press <pad buttons> [frames]`, `hold` / `release`, `key <ImGui key name> [frames]`, `frames`, `wait`, `notice`,
 `icons on|off`, `rule`, `legacy-key`, `pause-hook on|off` (builds the menu again with or without the pause hook; the

@@ -60,9 +60,13 @@ if(PMENU_BUILD_TESTHOST)
 
   add_executable(pmenu_unit_tests tests/unit_tests.cpp)
   target_link_libraries(pmenu_unit_tests PRIVATE ports_menu pmenu_imgui)
-  # of rexglue/ the one file that needs nothing of the SDK
+  # of rexglue/ the files that need nothing of the SDK
   add_executable(pmenu_ini_edit_tests tests/ini_edit_tests.cpp rexglue/src/ini_edit.cpp)
   target_include_directories(pmenu_ini_edit_tests PRIVATE rexglue/include)
+  add_executable(pmenu_wheel_table_tests tests/wheel_table_tests.cpp rexglue/src/wheel_table.cpp)
+  target_include_directories(pmenu_wheel_table_tests PRIVATE rexglue/include rexglue/src)
+  target_compile_features(pmenu_wheel_table_tests PRIVATE cxx_std_20)
+  target_link_libraries(pmenu_wheel_table_tests PRIVATE ports_menu pmenu_imgui)
 
   set(host_sources testhost/main.cpp testhost/host.cpp testhost/soft_raster.cpp)
   if(PMENU_SDL3_DIR)
@@ -89,6 +93,7 @@ if(PMENU_BUILD_TESTHOST)
   enable_testing()
   add_test(NAME unit COMMAND pmenu_unit_tests)
   add_test(NAME ini_edit COMMAND pmenu_ini_edit_tests)
+  add_test(NAME wheel_table COMMAND pmenu_wheel_table_tests)
   file(GLOB host_scripts "${CMAKE_CURRENT_SOURCE_DIR}/testhost/scripts/*.txt")
   foreach(s ${host_scripts})
     get_filename_component(name "${s}" NAME_WE)
