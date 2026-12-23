@@ -207,8 +207,8 @@ Scripted mode feeds the library's own input structures and draws each picture wi
 needs no GPU and sends nothing to any window. (Of `rexglue/` only the ini editing,
 the store and the wheel pages are tested here, the last two over a stand-in for the SDK calls they make
 (`tests/fake_sdk`); the rest needs the SDK and has been tried in the two games that use it: by script, on Windows, and one
-of them on Linux with a software renderer. Never by hand, with a real pad or wheel, or on a Steam Deck. The wheel pages
-were tried in one game before they came here, not since.)
+of them on Linux with a software renderer and on a Steam Deck in Desktop Mode. Never by hand or with a real pad or wheel.
+The wheel pages were tried by script in both games after they came here, with stand-in wheels.)
 Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|right|a|b|lb|rb|x> [n]`,
 `press <pad buttons> [frames]`, `hold` / `release`, `key <ImGui key name> [frames]`, `frames`, `wait`, `notice`,
 `icons on|off`, `rule`, `legacy-key`, `pause-hook on|off` (builds the menu again with or without the pause hook; the
