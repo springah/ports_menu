@@ -210,7 +210,14 @@ void Host::build_menu() {
   hooks.log = [this](const std::string& l) { log.push_back(l); };
   hooks.closed = [this] { log.push_back("host told: menu gone"); };
   hooks.notice_shown = [this](const std::string& title, const std::string&) { log.push_back("host told: on screen: " + title); };
-  menu = std::make_unique<Menu>(model, store.get(), hooks);
+  Theme theme;
+  if (light_theme) {
+    theme.window_bg = ImVec4(0.93f, 0.93f, 0.92f, 0.97f);
+    theme.title_bg = theme.frame_bg = ImVec4(0.74f, 0.80f, 0.88f, 1.0f);
+    theme.selected_bg = ImVec4(0.74f, 0.80f, 0.88f, 1.0f);   // the same as the frames: only outlines can show those
+    theme.text = ImVec4(0.08f, 0.08f, 0.10f, 1.0f);
+  }
+  menu = std::make_unique<Menu>(model, store.get(), hooks, theme);
   menu->notice_at = notice_place(model.get("notice_position"));
   menu->footer_text = "test host 0.1";
 
@@ -364,6 +371,10 @@ void Host::build_menu() {
         };
         return page;
       }));
+      for (const char* id : {"mute", "check_updates"}) {   // switches that cannot be changed now, one off and one on
+        rows.push_back(Row::setting(id));
+        rows.back().enabled = [] { return false; };
+      }
       return rows;
     });
   }

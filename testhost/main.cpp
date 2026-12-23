@@ -227,6 +227,11 @@ struct Runner {
       host->use_extras = yes(1) || arg(1) == "on";
       host->build_menu();
       frames(1);
+    } else if (c == "theme") {   // theme light|default: the menu is built again with a host's own colours, or the library's
+      if (host->menu->is_open()) host->menu->close();
+      host->light_theme = arg(1) == "light";
+      host->build_menu();
+      frames(1);
     } else if (c == "rule") {
       host->menu->save_rule = arg(1) == "savebutton" ? pmenu::SaveRule::SaveButton : pmenu::SaveRule::OnClose;
     } else if (c == "shot") {

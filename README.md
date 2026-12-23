@@ -193,7 +193,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 17".
+passed, 0 tests failed out of 18".
 
 ## The test host
 
@@ -214,7 +214,8 @@ Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|
 `icons on|off`, `rule`, `legacy-key`, `pause-hook on|off` (builds the menu again with or without the pause hook; the
 default is off, the stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
 "Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
-the window mode has it, a script starts without), `mark` (remembers the tick and the settings file),
+the window mode has it, a script starts without), `theme light|default` (builds it again with a
+host's own colours, or the library's), `mark` (remembers the tick and the settings file),
 `shot <name>`, and `expect` (open, paused, owns, quit, value, shown, applied, focus, waiting, status, ticks-same,
 ticks-moved, game-input, ini, file-has, file-same, log, log-count).
 

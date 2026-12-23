@@ -1,0 +1,141 @@
+# Every mark a row draws, on the highlighted row and off it: the box of a switch, off and on, the arrows, the slider, the
+# star, the key row's prompt, the list, switches that cannot be changed. For the eye; the unit tests measure the marks.
+extras on
+theme default
+size 1280 720
+open
+expect focus list:Display
+nav right
+nav down
+expect focus pane:Display/fullscreen
+expect value fullscreen false
+shot w720_box_off
+nav a
+expect value fullscreen true
+shot w720_box_on
+nav a
+nav up
+shot w720_choice_first
+nav down 4
+expect focus pane:Display/brightness
+shot w720_slider
+nav down
+shot w720_star
+nav rb
+nav left
+nav right
+expect focus pane:Sound/volume
+nav left 20
+expect value volume 0
+shot w720_slider_empty
+nav right 16
+nav rb
+nav down 3
+nav a
+nav a
+expect waiting yes
+shot w720_key_prompt
+key Escape
+nav b 2
+nav down
+nav right
+nav down
+shot w720_list
+nav b
+nav down 3
+expect focus list:Extra
+nav right
+shot w720_disabled
+close
+theme default
+size 1280 800
+open
+expect focus list:Display
+nav right
+nav down
+expect focus pane:Display/fullscreen
+expect value fullscreen false
+shot deck_box_off
+nav a
+expect value fullscreen true
+shot deck_box_on
+nav a
+nav up
+shot deck_choice_first
+nav down 4
+expect focus pane:Display/brightness
+shot deck_slider
+nav down
+shot deck_star
+nav rb
+nav left
+nav right
+expect focus pane:Sound/volume
+nav left 20
+expect value volume 0
+shot deck_slider_empty
+nav right 16
+nav rb
+nav down 3
+nav a
+nav a
+expect waiting yes
+shot deck_key_prompt
+key Escape
+nav b 2
+nav down
+nav right
+nav down
+shot deck_list
+nav b
+nav down 3
+expect focus list:Extra
+nav right
+shot deck_disabled
+close
+theme light
+size 1280 800
+open
+expect focus list:Display
+nav right
+nav down
+expect focus pane:Display/fullscreen
+expect value fullscreen false
+shot light_box_off
+nav a
+expect value fullscreen true
+shot light_box_on
+nav a
+nav up
+shot light_choice_first
+nav down 4
+expect focus pane:Display/brightness
+shot light_slider
+nav down
+shot light_star
+nav rb
+nav left
+nav right
+expect focus pane:Sound/volume
+nav left 20
+expect value volume 0
+shot light_slider_empty
+nav right 16
+nav rb
+nav down 3
+nav a
+nav a
+expect waiting yes
+shot light_key_prompt
+key Escape
+nav b 2
+nav down
+nav right
+nav down
+shot light_list
+nav b
+nav down 3
+expect focus list:Extra
+nav right
+shot light_disabled
+close
