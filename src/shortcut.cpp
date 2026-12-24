@@ -8,7 +8,7 @@ Shortcut g_shortcut = {
     ImGuiKey_F4,     // key
     ImGuiKey_None,   // legacy_key (set_legacy_key)
     true,            // start_back: Start + Back together
-    3.0f,            // start_back_quit_hold: held 3 s = quit
+    3.0f,            // start_back_quit_hold: held 3 s = asks whether to quit
     true,            // stick_clicks: L3 + R3 together
 };
 

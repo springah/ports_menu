@@ -167,7 +167,7 @@ static void test_input_contract() {
   CHECK(step(10));   // still held: still the menu's
   in.pads[0].l3 = in.pads[0].r3 = false;
   CHECK(!step(1));
-  // Start+Back held three seconds: toggles once, then asks to quit once
+  // Start+Back held three seconds: toggles once, then quits once (this menu has no Quit entry to ask with)
   in.pads[0].start = in.pads[0].back = true;
   step(200);
   CHECK(menu.is_open() && quits == 1 && pauses == 2);
@@ -231,7 +231,7 @@ static void test_no_pause_hook() {
   // a notice with the menu closed takes no input
   menu->notice("Hello");
   CHECK(!step(1) && !menu->is_open());
-  // Start+Back held three seconds: toggles once, then asks to quit once
+  // Start+Back held three seconds: toggles once, then quits once (this menu has no Quit entry to ask with)
   in.pads[0].start = in.pads[0].back = true;
   step(200);
   CHECK(menu->is_open() && quits == 1);
@@ -1276,11 +1276,16 @@ static void test_quit_held() {
     bool draws = true;            // the host draws the menu
     bool gives_up = false;        // ... and closes one it has not drawn for a second
     int undrawn = 0;
+    std::string why;              // the log's last line about the hold
     RawInput in;
     std::unique_ptr<Menu> menu;
     Game(const char* label, bool asks) {
       Hooks h;
       h.quit = [this] { ++hook; };
+      h.log = [this](const std::string& l) {
+        const std::string held = "shortcut: Start+Back held: ";
+        if (l.compare(0, held.size(), held) == 0) why = l.substr(held.size());
+      };
       menu = std::make_unique<Menu>(m, nullptr, h);
       menu->add_category("One", [] { return std::vector<Row>{Row::setting("t")}; });
       menu->add_action(label, [this] { ++entry; }, "Quit the game?", asks);
@@ -1334,6 +1339,7 @@ static void test_quit_held() {
     CHECK(off.hook == 1 && off.entry == 0 && off.at("list:One"));
     CHECK(other.hook == 1 && other.entry == 0);
     CHECK(named.hook == 0 && named.at(kAsks));
+    CHECK(off.why == "quit (the entry \"Quit\" does not ask)" && other.why == "quit (there is no entry \"Quit\")" && named.why == "asks");
   }
   {   // never drawn: quits on the same hold, also when the host has closed the menu again meanwhile
     Game open("Quit", true), closed("Quit", true);
@@ -1347,6 +1353,17 @@ static void test_quit_held() {
       CHECK(g->hook == 1 && g->entry == 0);
     }
     CHECK(!closed.menu->is_open());
+    CHECK(open.why == "quit (the menu is open and was not drawn for a second)");
+    CHECK(closed.why == "quit (the menu was not drawn, and the host has closed it again)");
+  }
+  {   // the whole game stands still for five seconds, no update and no drawing: that is no menu that cannot be drawn
+    Game g("Quit", true);
+    g.chord(true);
+    g.run(1.0f);
+    g.menu->update_input(g.in, 5.0f);
+    CHECK(g.hook == 0 && g.at(kAsks));
+    g.run(3.0f);
+    CHECK(g.hook == 0 && g.at(kAsks));
   }
   for (const bool gives_up : {false, true}) {   // the drawing stops with the menu open: held on a second longer, it quits
     Game g("Quit", true);
@@ -1358,7 +1375,7 @@ static void test_quit_held() {
     g.run(3.5f);
     CHECK(g.hook == 0 && g.at(kAsks));
     g.run(3.0f);
-    CHECK(g.hook == 1 && g.entry == 0);
+    CHECK(g.hook == 1 && g.entry == 0 && g.why == "quit (the question was not drawn)");
   }
   {   // slow to come onto the screen, but there in the end
     Game g("Quit", true);

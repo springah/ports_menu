@@ -290,8 +290,13 @@ void Menu::quit_held() {
   int to = -1;
   for (int i = 0; i < (int)entries_.size() && to < 0; ++i)
     if (entries_[i].type == Entry::Type::Action && entries_[i].label == quit_entry) to = i;
-  if (to < 0 || entries_[to].question.empty() || unseen()) {
-    log(std::string("shortcut: Start+Back held: quit") + (unseen() ? " (the menu is not on the screen)" : ""));
+  const std::string why = to < 0                         ? "there is no entry \"" + quit_entry + "\""
+                          : entries_[to].question.empty() ? "the entry \"" + quit_entry + "\" does not ask"
+                          : !unseen()                     ? std::string()
+                          : open_                         ? "the menu is open and was not drawn for a second"
+                                                          : "the menu was not drawn, and the host has closed it again";
+  if (!why.empty()) {
+    log("shortcut: Start+Back held: quit (" + why + ")");
     hooks_.quit();
     return;
   }
@@ -636,7 +641,7 @@ bool Menu::update_input(const RawInput& in, float dt) {
       quit_held();
     } else if (hold_asked_ && unseen()) {   // held on, and the question never came onto the screen: still the way out
       hold_asked_ = false;
-      log("shortcut: Start+Back held: quit (the question is not on the screen)");
+      log("shortcut: Start+Back held: quit (the question was not drawn)");
       if (hooks_.quit) hooks_.quit();
     }
   } else {
