@@ -31,6 +31,21 @@ key DownArrow
 key Escape
 expect focus list:Quit
 expect open yes
+# up from the Close button: on the way back too, by way of the page or of the list
+press a
+press down
+press down
+expect focus buttons:Close
+press up
+expect focus "pane:Are you sure?/Go back"
+press left
+expect focus list:Quit
+press down
+expect focus buttons:Close
+press up
+expect focus "pane:Are you sure?/Go back"
+press a
+expect focus list:Quit
 # the menu closed while the question is up: nothing quits, and the question is gone
 key Enter
 key DownArrow

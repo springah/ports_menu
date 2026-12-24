@@ -1206,6 +1206,11 @@ static void test_ask_page() {
   menu.nav(Nav::Down);
   menu.nav(Nav::Accept);
   CHECK(menu.focus_description() == "pane:Sure?/Do it");  // the host's own choice of the safe button
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Down);
+  CHECK(menu.focus_description() == "buttons:Close");
+  menu.nav(Nav::Up);
+  CHECK(menu.focus_description() == "pane:Sure?/Do it");  // from below as well, not the last one
   menu.close();
   // a button may close the menu, and may ask again
   Menu other(m, nullptr, Hooks());
@@ -1237,6 +1242,29 @@ static void test_ask_page() {
   draw_frame(other);
   CHECK(hit == 1 && other.focus_description() == "pane:One/t");
   io.AddMousePosEvent(-100.0f, -100.0f);
+}
+
+// Up from the Close button comes into the question on the way back, whichever way the player got down there.
+static void test_quit_from_below() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  int quits = 0;
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("t")}; });
+  menu.add_action("Quit", [&] { ++quits; }, "Quit the game?");
+  auto at = [&](const char* where) { return menu.focus_description() == where; };
+  menu.open();
+  menu.nav(Nav::Down);
+  for (const Nav first : {Nav::Down, Nav::Left}) {   // over the page's own buttons, or by the list
+    menu.nav(Nav::Accept);
+    menu.nav(first);
+    menu.nav(Nav::Down);
+    CHECK(at("buttons:Close"));
+    menu.nav(Nav::Up);
+    CHECK(at("pane:Are you sure?/Go back"));
+    menu.nav(Nav::Accept);
+    CHECK(at("list:Quit") && quits == 0);
+  }
 }
 
 // An action of the left list asks before it runs, on the same kind of page, unless the host says that it does not.
@@ -2271,6 +2299,7 @@ int main() {
   test_text_and_progress_rows();   // these draw as well
   test_ask_page();
   test_action_asks();
+  test_quit_from_below();
   test_help_room();
   test_two_line_list();
   test_notice_places();

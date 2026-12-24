@@ -447,7 +447,7 @@ AskPage::AskPage(std::string title, std::string text, std::vector<AskButton> but
 
 void AskPage::on_show(Menu&) { cursor_ = safe_; }
 
-void AskPage::enter(Menu&, bool from_below) { cursor_ = from_below && !buttons_.empty() ? (int)buttons_.size() - 1 : safe_; }
+void AskPage::enter(Menu&, bool) { cursor_ = safe_; }   // from below too: the others only by a step on the page itself
 
 std::string AskPage::describe() const { return buttons_.empty() ? title_ : title_ + "/" + buttons_[cursor_].label; }
 

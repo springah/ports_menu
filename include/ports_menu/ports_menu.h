@@ -446,7 +446,7 @@ struct AskButton {
 };
 class AskPage final : public Page {
  public:
-  // `text` is wrapped; a line break in it is kept. `safe` is the button the cursor starts on.
+  // `text` is wrapped; a line break in it is kept. `safe` is the button the cursor starts on, whichever way it comes in.
   AskPage(std::string title, std::string text, std::vector<AskButton> buttons, int safe = 0);
   std::string title() const override { return title_; }
   void on_show(Menu& menu) override;

@@ -67,7 +67,8 @@ expect focus "pane:Reset all settings/Keep my settings"
 nav down 2
 expect focus buttons:Close
 nav up
-expect focus "pane:Reset all settings/Reset to defaults"
+expect focus "pane:Reset all settings/Keep my settings"
+nav down
 nav a
 expect focus "pane:Debug/Reset all settings"
 expect value notice_position top
