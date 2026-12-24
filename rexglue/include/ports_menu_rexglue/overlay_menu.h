@@ -70,6 +70,8 @@ struct OverlayHost {
   std::function<bool(const std::function<void()>&)> between_draws;
   std::function<void(uint32_t& width, uint32_t& height)> window_pixels;   // the window as the renderer has it; 0 = not yet
 
+  // Quits. The game's own "Quit" entry calls it once the player has said yes. Start+Back held asks on that entry's page, and
+  // calls this at once only where it cannot (Menu::quit_entry).
   std::function<void(const char* source)> quit;
   std::function<void(bool up)> screen_up;              // the menu opened / closed (on the thread that presents). Optional
   std::function<void(bool on)> set_fullscreen;         // to the window, not from inside this call

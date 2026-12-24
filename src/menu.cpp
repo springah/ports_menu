@@ -119,6 +119,7 @@ void Menu::start_session() {
   open_ = true;
   opened_this_frame_ = true;
   just_opened_ = true;
+  undrawn_for_ = 0.0f;
   if (!paused_ && hooks_.set_paused) {
     paused_ = true;
     hooks_.set_paused(true);
@@ -273,6 +274,37 @@ void Menu::select_entry(int i, bool keep_zone) {
   }
 }
 
+// The question of the action the list is on, the cursor on the way back.
+void Menu::ask() {
+  const Entry& e = entries_[entry_];
+  push(std::make_unique<AskPage>("Are you sure?", e.question, std::vector<AskButton>{{"Go back", nullptr}, {e.label, e.run}}));
+}
+
+// Open and not drawn: for a second, or, if the host has closed it again since, for half of one.
+bool Menu::unseen() const { return undrawn_for_ >= (open_ ? 1.0f : 0.5f); }
+
+// Start + Back held long enough: the question of the quit entry, or, where there is none or nobody could see it, the host's
+// own way out at once.
+void Menu::quit_held() {
+  if (!hooks_.quit) return;
+  int to = -1;
+  for (int i = 0; i < (int)entries_.size() && to < 0; ++i)
+    if (entries_[i].type == Entry::Type::Action && entries_[i].label == quit_entry) to = i;
+  if (to < 0 || entries_[to].question.empty() || unseen()) {
+    log(std::string("shortcut: Start+Back held: quit") + (unseen() ? " (the menu is not on the screen)" : ""));
+    hooks_.quit();
+    return;
+  }
+  log("shortcut: Start+Back held: asks");
+  if (open_ && entry_ == to && !entries_[to].stack.empty()) return;   // it is up already
+  cancel_capture();
+  if (!open_) open();
+  select_entry(to, false);
+  ask();
+  just_opened_ = true;   // what is held now is no answer
+  hold_asked_ = true;
+}
+
 void Menu::enter_pane(bool from_below) {
   Page* p = current_page();
   if (!p || !p->can_take_cursor(*this)) return;
@@ -410,8 +442,8 @@ void Menu::nav(Nav n) {
           if (e->type == Entry::Type::Page || !e->stack.empty()) {   // (or an action whose question is up already)
             enter_pane(false);
           } else if (n == Nav::Accept) {
-            if (!e->question.empty()) {   // the cursor on the way back
-              push(std::make_unique<AskPage>("Are you sure?", e->question, std::vector<AskButton>{{"Go back", nullptr}, {e->label, e->run}}));
+            if (!e->question.empty()) {
+              ask();
             } else {
               log("action " + e->label);
               if (e->run) e->run();
@@ -601,11 +633,15 @@ bool Menu::update_input(const RawInput& in, float dt) {
     chord_held_ += dt;
     if (sc.start_back_quit_hold > 0.0f && chord_held_ >= sc.start_back_quit_hold && !quit_sent_) {
       quit_sent_ = true;
-      log("shortcut: Start+Back held: quit");
+      quit_held();
+    } else if (hold_asked_ && unseen()) {   // held on, and the question never came onto the screen: still the way out
+      hold_asked_ = false;
+      log("shortcut: Start+Back held: quit (the question is not on the screen)");
       if (hooks_.quit) hooks_.quit();
     }
   } else {
     chord_held_ = 0.0f;
+    hold_asked_ = false;
   }
   if (toggled && open_) opened_this_frame_ = true;
 
@@ -659,6 +695,7 @@ bool Menu::update_input(const RawInput& in, float dt) {
 
   make_navs(in, dt);
   just_opened_ = false;
+  if (open_) undrawn_for_ += std::min(dt, 0.25f);   // until the next draw(); one hitch of the game's does not count for much
 
   // after closing, the game gets nothing until every key and button that was down is up
   bool anything = in.mouse_down || any_keyboard_key(in);
@@ -677,7 +714,11 @@ void Menu::draw(const Frame& f) {
   if (!status_.empty() && now_ >= status_until_) status_.clear();
   const bool pushed = f.font != nullptr;
   if (pushed) ImGui::PushFont(f.font, f.font->LegacySize);
-  if (open_) draw_menu(f);
+  if (open_) {
+    undrawn_for_ = 0.0f;
+    hold_asked_ = false;
+    draw_menu(f);
+  }
   draw_notices(f);
   if (pushed) ImGui::PopFont();
 }

@@ -1267,6 +1267,114 @@ static void test_quit_from_below() {
   }
 }
 
+// Start + Back held: the question of the quit entry, or the host's quit at once where the menu cannot ask.
+static void test_quit_held() {
+  struct Game {
+    std::map<std::string, std::string> applied;
+    Model m = make_model(&applied);
+    int hook = 0, entry = 0;      // which way it was told to quit
+    bool draws = true;            // the host draws the menu
+    bool gives_up = false;        // ... and closes one it has not drawn for a second
+    int undrawn = 0;
+    RawInput in;
+    std::unique_ptr<Menu> menu;
+    Game(const char* label, bool asks) {
+      Hooks h;
+      h.quit = [this] { ++hook; };
+      menu = std::make_unique<Menu>(m, nullptr, h);
+      menu->add_category("One", [] { return std::vector<Row>{Row::setting("t")}; });
+      menu->add_action(label, [this] { ++entry; }, "Quit the game?", asks);
+      in.pads[0].connected = true;
+    }
+    void run(float seconds) {
+      for (int i = 0; i < int(seconds * 60.0f + 0.5f); ++i) {
+        menu->update_input(in, 1.0f / 60.0f);
+        if (draws) draw_frame(*menu);
+        undrawn = draws || !menu->is_open() ? 0 : undrawn + 1;
+        if (gives_up && undrawn >= 60) menu->close();
+      }
+    }
+    void chord(bool down) { in.pads[0].start = in.pads[0].back = down; }
+    bool at(const char* where) const { return menu->focus_description() == where; }
+  };
+  const char* const kAsks = "pane:Are you sure?/Go back";
+  {
+    Game g("Quit", true);
+    g.chord(true);
+    g.run(2.9f);
+    CHECK(g.menu->is_open() && g.at("list:One"));
+    g.run(0.2f);
+    CHECK(g.at(kAsks) && g.hook == 0);
+    g.run(5.0f);
+    g.chord(false);
+    g.run(0.1f);
+    CHECK(g.menu->is_open() && g.at(kAsks) && g.hook == 0 && g.entry == 0);
+    g.menu->nav(Nav::Down);
+    g.menu->nav(Nav::Accept);
+    CHECK(g.entry == 1 && g.hook == 0);
+    // the question put up by hand while the two are held: the hold leaves it as it is
+    g.menu->close();
+    g.chord(true);
+    g.run(1.0f);
+    g.menu->nav(Nav::Down);
+    g.menu->nav(Nav::Accept);
+    g.menu->nav(Nav::Down);
+    g.run(3.0f);
+    CHECK(g.at("pane:Are you sure?/Quit") && g.hook == 0 && g.entry == 1);
+    g.menu->nav(Nav::Back);
+    CHECK(g.at("list:Quit") && g.menu->current_page() == nullptr);   // there was only the one
+  }
+  {   // an entry that does not ask, no entry of that name, another name
+    Game off("Quit", false), other("Leave", true), named("Leave", true);
+    named.menu->quit_entry = "Leave";
+    for (Game* g : {&off, &other, &named}) {
+      g->chord(true);
+      g->run(5.0f);
+    }
+    CHECK(off.hook == 1 && off.entry == 0 && off.at("list:One"));
+    CHECK(other.hook == 1 && other.entry == 0);
+    CHECK(named.hook == 0 && named.at(kAsks));
+  }
+  {   // never drawn: quits on the same hold, also when the host has closed the menu again meanwhile
+    Game open("Quit", true), closed("Quit", true);
+    closed.gives_up = true;
+    for (Game* g : {&open, &closed}) {
+      g->draws = false;
+      g->chord(true);
+      g->run(2.9f);
+      CHECK(g->hook == 0);
+      g->run(3.0f);
+      CHECK(g->hook == 1 && g->entry == 0);
+    }
+    CHECK(!closed.menu->is_open());
+  }
+  for (const bool gives_up : {false, true}) {   // the drawing stops with the menu open: held on a second longer, it quits
+    Game g("Quit", true);
+    g.gives_up = gives_up;
+    g.menu->open();
+    g.run(1.0f);
+    g.draws = false;
+    g.chord(true);
+    g.run(3.5f);
+    CHECK(g.hook == 0 && g.at(kAsks));
+    g.run(3.0f);
+    CHECK(g.hook == 1 && g.entry == 0);
+  }
+  {   // slow to come onto the screen, but there in the end
+    Game g("Quit", true);
+    g.draws = false;
+    g.chord(true);
+    g.run(0.9f);
+    g.draws = true;
+    g.run(2.0f);
+    g.draws = false;
+    g.run(0.9f);
+    g.draws = true;
+    g.run(3.0f);
+    CHECK(g.hook == 0 && g.at(kAsks));
+  }
+}
+
 // An action of the left list asks before it runs, on the same kind of page, unless the host says that it does not.
 static void test_action_asks() {
   std::map<std::string, std::string> applied, file;
@@ -2300,6 +2408,7 @@ int main() {
   test_ask_page();
   test_action_asks();
   test_quit_from_below();
+  test_quit_held();
   test_help_room();
   test_two_line_list();
   test_notice_places();

@@ -26,7 +26,7 @@ Licence: BSD 3-Clause, see `LICENSE`.
 - It never creates, updates or uploads a texture. Text uses the host's font, pushed at that font's baked size.
   Icons are textures the host uploaded beforehand, outside its overlay pass; every page works without them.
 - One shortcut for every game, defined once in `src/shortcut.cpp`: F4, Start+Back together, or both stick clicks
-  together, each one opening and closing the menu; Start+Back held 3 seconds asks the game to quit.
+  together, each one opening and closing the menu; Start+Back held 3 seconds asks whether to quit.
 
 ## How a game hosts it
 
@@ -40,7 +40,7 @@ model.load(ini);
 
 pmenu::Hooks hooks;
 hooks.set_paused = [](bool p) { /* stop or resume game time */ };   // optional: leave it out to run on
-hooks.quit = [] { /* quit the game */ };
+hooks.quit = [] { /* quit the game */ };   // Start+Back held, where the menu cannot ask
 pmenu::Menu menu(model, &ini, hooks);
 menu.add_category("Display", [] { return std::vector<pmenu::Row>{pmenu::Row::setting("vsync")}; });
 menu.add_action("Quit", [] { /* quit the game */ }, "Quit the game?");   // asks first
@@ -117,7 +117,12 @@ pmenu::Row::open_page("Reset all settings", [&] {
 
 - **Quit asks.** An entry made with `add_action` opens such a page before it runs: "Are you sure?", the host's question
   (left empty, the label and a question mark), "Go back" with the cursor on it, and the label. B, or closing the menu, is no
-  answer. The last argument `asks`, set to `false`, turns the question off. Start+Back held 3 seconds does not ask.
+  answer. The last argument `asks`, set to `false`, turns the question off.
+- **Start+Back held.** The press opens or closes the menu at once, as a short one does; after 3 seconds the menu is on the
+  question of the entry `Menu::quit_entry` names ("Quit"), whether it was open or not. What is held then is no answer, and
+  holding on does nothing more. It stays the way out when something is wrong: `Hooks::quit` is called at once when there
+  is no such entry, when that entry does not ask, or when the menu is open and the host does not draw it. A host whose
+  `draw` runs and whose picture still does not reach the screen needs a way out of its own.
 
 ## Games on the ReXGlue SDK
 
@@ -198,7 +203,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 19".
+passed, 0 tests failed out of 20".
 
 ## The test host
 

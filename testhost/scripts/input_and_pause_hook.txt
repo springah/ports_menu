@@ -1,5 +1,5 @@
 # The usual host gives no pause hook: the game keeps running behind the open menu, but the shortcut, the keys used
-# inside the menu and the keys that close it never reach the game; notices take no input; Start+Back held 3 s quits.
+# inside the menu and the keys that close it never reach the game; notices take no input; Start+Back held 3 s asks.
 # At the end the same host with the optional pause hook on: the game stands still while the menu is open and goes on
 # from the same tick.
 size 1280 800
@@ -73,10 +73,11 @@ key F2
 expect open yes
 key F2
 expect open no
-# Start+Back held three seconds: the menu opens at once, then the game is asked to quit
+# Start+Back held three seconds: the menu opens at once, then it asks whether to quit
 hold start+back
 wait 3.2
-expect quit yes
+expect focus "pane:Are you sure?/Go back"
+expect quit no
 release start+back
 expect game-input 1
 close

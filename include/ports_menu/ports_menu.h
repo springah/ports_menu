@@ -83,7 +83,7 @@ struct Shortcut {
   ImGuiKey key;                 // keyboard: opens and closes
   ImGuiKey legacy_key;          // keyboard: a former key that still works for one release (ImGuiKey_None = none)
   bool start_back;              // pad: Start and Back pressed together open and close
-  float start_back_quit_hold;   // pad: Start + Back held this many seconds asks the game to quit (0 = never)
+  float start_back_quit_hold;   // pad: Start + Back held this many seconds asks whether to quit (Menu::quit_entry; 0 = never)
   bool stick_clicks;            // pad: both stick clicks (L3 + R3) together open and close
 };
 const Shortcut& shortcut();
@@ -556,7 +556,9 @@ enum class SaveRule {
 
 struct Hooks {
   std::function<void(bool paused)> set_paused;   // optional: true on open, false once closed; null = the game runs on
-  std::function<void()> quit;                    // Start + Back held (Shortcut::start_back_quit_hold); null = ignored
+  // Start + Back held (Shortcut::start_back_quit_hold), where nothing can be asked: Menu::quit_entry says when. It quits at
+  // once. Null = the hold does nothing at all.
+  std::function<void()> quit;
   std::function<void(const std::string&)> log;   // one line per thing that happened (optional)
   // Optional: the menu has closed. Once per close, however it was opened and closed, last of all (after the save and
   // set_paused(false)). Not called when an open Menu is destroyed.
@@ -588,7 +590,7 @@ class Menu {
   void add_page(std::string label, std::unique_ptr<Page> page, std::function<std::string()> badge = nullptr);
   // An action, such as "Quit", asks before it runs: a page (AskPage) "Are you sure?" with `question` ("Quit the game?"; left
   // empty, the label and a question mark) and two buttons, "Go back" with the cursor on it, and the label. `asks` false: it
-  // runs at once. Start + Back held does not come this way and asks nothing (Hooks::quit).
+  // runs at once.
   void add_action(std::string label, std::function<void()> run, std::string question = std::string(), bool asks = true);
 
   // Every frame, open or not, before draw(). True = the game must not see this frame's input.
@@ -645,6 +647,13 @@ class Menu {
   SaveRule save_rule = SaveRule::OnClose;
   NoticeAt notice_at = NoticeAt::TopCentre;   // may change at any time; notices that are up move there
   std::string footer_text;   // e.g. the version, at the right of the hint line
+  // The action that quits, by the label it was added with: Start + Back held opens the menu on its question. Hooks::quit is
+  // called instead, at once, when there is no such action, when it does not ask, or when nobody could see the question: the
+  // menu has been open for a second, on this hold or before it, and draw() was not called (or for half a second, and the
+  // host has closed it again). The same when the question itself is not drawn for that long and the two are still held. That
+  // is all the menu knows: a host whose draw() is called and whose picture still does not reach the screen needs a way out
+  // of its own.
+  std::string quit_entry = "Quit";
   // The longest the game waits after a close for what is held to be let go (see "Input" at the top); 0 = for ever. For a
   // host where a pad button can stay down for good (the lever of a gear shifter that is mapped to one), and that hides
   // from its game, by itself, what is still held then.
@@ -690,6 +699,9 @@ class Menu {
   void leave_page();
   void select_entry(int i, bool keep_zone);
   void enter_pane(bool from_below);
+  void ask();
+  bool unseen() const;
+  void quit_held();
   std::vector<Button> buttons();
   void draw_menu(const Frame& f);
   void draw_notices(const Frame& f);
@@ -733,7 +745,9 @@ class Menu {
   bool just_opened_ = false;    // opened by the host since the last input: what is held now is not a navigation
   bool chord_armed_ = true;     // no chord button held since the last chord
   float chord_held_ = 0.0f;
-  bool quit_sent_ = false;
+  bool quit_sent_ = false;      // this hold has asked, or quit
+  bool hold_asked_ = false;     // it asked, and the question has not been drawn yet
+  float undrawn_for_ = 0.0f;    // seconds the menu has been open since the last draw(); stays as it is once it is closed
   bool key_was_down_ = false, legacy_was_down_ = false;
   std::map<int, float> repeat_;  // per Nav: seconds held (for repeat)
   std::map<int, bool> was_down_;

@@ -1,0 +1,69 @@
+# Start+Back held three seconds asks whether to quit, on the page the Quit entry opens; a short press only opens and closes.
+size 1280 800
+press start+back
+expect open yes
+expect focus list:Display
+press start+back
+expect open no
+# held: open at once, as with a short press; the question after three seconds
+hold start+back
+expect focus list:Display
+wait 2.8
+expect focus list:Display
+wait 0.4
+expect focus "pane:Are you sure?/Go back"
+shot hold_asks
+# holding on does nothing more, and letting go does not close it
+wait 7
+expect focus "pane:Are you sure?/Go back"
+release start+back
+frames 5
+expect focus "pane:Are you sure?/Go back"
+expect log-count "shortcut: Start+Back held: asks" 1
+press b
+expect focus list:Quit
+expect open yes
+# closed again, the next open is on the page from before
+key F4
+key F4
+expect focus list:Display
+# held with the menu open on another page: the press closes it, the hold brings it back on the question
+nav down 2
+nav right
+expect focus pane:Controls/keyboard_pad
+hold start+back
+expect open no
+wait 3.2
+expect focus "pane:Are you sure?/Go back"
+release start+back
+# held with the question up, on its other button: the same, and on the way back again
+press down
+expect focus "pane:Are you sure?/Quit"
+hold start+back
+expect open no
+wait 3.2
+expect focus "pane:Are you sure?/Go back"
+release start+back
+press start+back
+expect open no
+expect quit no
+# what is held when the question comes is no answer: A, and a direction that repeats
+hold start+back
+wait 2.5
+hold down
+wait 0.2
+hold a
+wait 1.5
+expect focus "pane:Are you sure?/Go back"
+release a
+release down
+release start+back
+expect focus "pane:Are you sure?/Go back"
+expect quit no
+expect log-count "action Quit" 0
+expect game-input 0
+# yes
+press down
+press a
+expect quit yes
+expect log-count "action Quit" 1
