@@ -66,12 +66,12 @@ void Menu::add_page(std::string label, std::unique_ptr<Page> page, std::function
   e.badge = std::move(badge);
   entries_.push_back(std::move(e));
 }
-void Menu::add_action(std::string label, std::function<void()> run, std::string confirm_text) {
+void Menu::add_action(std::string label, std::function<void()> run, std::string question, bool asks) {
   Entry e;
   e.type = Entry::Type::Action;
+  if (asks) e.question = question.empty() ? label + "?" : std::move(question);
   e.label = std::move(label);
   e.run = std::move(run);
-  e.confirm = std::move(confirm_text);
   entries_.push_back(std::move(e));
 }
 
@@ -119,7 +119,6 @@ void Menu::start_session() {
   open_ = true;
   opened_this_frame_ = true;
   just_opened_ = true;
-  confirm_entry_ = -1;
   if (!paused_ && hooks_.set_paused) {
     paused_ = true;
     hooks_.set_paused(true);
@@ -156,7 +155,6 @@ bool Menu::open_at(const std::string& entry_label) {
   }
   if (entry_ >= 0 && entry_ < (int)entries_.size()) drop_sub_pages(entries_[entry_]);
   entry_ = page_entry_ = to;
-  confirm_entry_ = -1;
   if (!open_) start_session();
   log("at " + entry_label);
   zone_ = Zone::List;
@@ -180,7 +178,6 @@ void Menu::close() {
   cancel_capture();
   leave_page();
   model_.settle_now();
-  confirm_entry_ = -1;
   if (save_rule == SaveRule::OnClose && store_ && model_.unsaved()) {
     int n = 0;
     std::string why;
@@ -253,8 +250,9 @@ void Menu::pop() {
   e.stack.pop_back();
   log("page closed");
   show_page();
-  if (Page* p = current_page())
-    if (zone_ == Zone::Pane) p->enter(*this, false);
+  if (zone_ != Zone::Pane) return;
+  if (Page* p = current_page()) p->enter(*this, false);
+  else zone_ = Zone::List;   // the question of an action: there is no page under it
 }
 
 void Menu::select_entry(int i, bool keep_zone) {
@@ -265,7 +263,6 @@ void Menu::select_entry(int i, bool keep_zone) {
     entry_ = i;
     direct_ = false;   // the player went on from where open_at came in: remembered as usual from here
     if (entries_[i].type == Entry::Type::Page) page_entry_ = i;
-    confirm_entry_ = -1;
     show_page();
   }
   if (!keep_zone) return;
@@ -410,21 +407,19 @@ void Menu::nav(Nav n) {
         case Nav::Right:
         case Nav::Accept:
           if (!e) break;
-          if (e->type == Entry::Type::Page) {
+          if (e->type == Entry::Type::Page || !e->stack.empty()) {   // (or an action whose question is up already)
             enter_pane(false);
           } else if (n == Nav::Accept) {
-            if (!e->confirm.empty() && confirm_entry_ != entry_) {
-              confirm_entry_ = entry_;
+            if (!e->question.empty()) {   // the cursor on the way back
+              push(std::make_unique<AskPage>("Are you sure?", e->question, std::vector<AskButton>{{"Go back", nullptr}, {e->label, e->run}}));
             } else {
-              confirm_entry_ = -1;
               log("action " + e->label);
               if (e->run) e->run();
             }
           }
           break;
         case Nav::Back:
-          if (confirm_entry_ >= 0) confirm_entry_ = -1;
-          else close();
+          close();
           break;
         default: break;
       }
@@ -749,28 +744,17 @@ void Menu::draw_menu(const Frame& f) {
       ImGui::InvisibleButton("##entry", ImVec2(ew, row_h));
       if (ImGui::IsItemClicked()) {
         cancel_capture();
-        if (e.type == Entry::Type::Page) {
-          select_entry(i, false);
-          zone_ = Zone::List;
-        } else {
-          if (i != entry_) {
-            direct_ = false;
-            leave_page();
-          }
-          entry_ = i;
-          zone_ = Zone::List;
-          nav(Nav::Accept);
-        }
+        select_entry(i, false);
+        zone_ = Zone::List;
+        if (e.type == Entry::Type::Action) nav(Nav::Accept);
       }
       const bool sel = i == entry_;
       if (sel) ldl->AddRectFilled(a, b, col(t.selected_bg), t.frame_rounding * s);
       else if (ImGui::IsItemHovered()) ldl->AddRectFilled(a, b, col(t.selected_bg, 0.5f), t.frame_rounding * s);
       if (sel && zone_ == Zone::List) detail::cursor_outline(ldl, a, b, t, s);
-      const bool confirming = confirm_entry_ == i;
-      std::string label = confirming ? e.confirm : e.label;
       const std::string badge = e.badge ? e.badge() : std::string();
       const float bw = badge.empty() ? 0.0f : ImGui::CalcTextSize(badge.c_str()).x + 8.0f * s;
-      detail::text_in(ldl, ImVec2(a.x + 8.0f * s, a.y), ImVec2(b.x - bw - 4.0f * s, b.y), col(confirming ? t.marker : t.text), label.c_str());
+      detail::text_in(ldl, ImVec2(a.x + 8.0f * s, a.y), ImVec2(b.x - bw - 4.0f * s, b.y), col(t.text), e.label.c_str());
       if (bw > 0.0f) ldl->AddText(ImVec2(b.x - bw, a.y + (row_h - ImGui::GetFontSize()) * 0.5f), col(t.marker), badge.c_str());
       ImGui::PopID();
     }
@@ -792,7 +776,7 @@ void Menu::draw_menu(const Frame& f) {
   } else if (entry_ >= 0 && entry_ < (int)entries_.size()) {   // an action: say what A does
     const Entry& e = entries_[entry_];
     ImGui::SeparatorText(e.label.c_str());
-    ImGui::TextColored(t.dim, "%s", confirm_entry_ == entry_ ? "A again does it, B does not." : ("A: " + e.label).c_str());
+    ImGui::TextColored(t.dim, "%s", ("A: " + e.label).c_str());
   }
   ImGui::EndChild();
 

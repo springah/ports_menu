@@ -39,8 +39,9 @@ expect focus list:Debug
 shot deck_debug
 nav down
 nav a
-shot deck_quit_confirm
+shot deck_quit_asks
 nav b
+expect focus list:Quit
 notice "Award unlocked" "Stand-in award 4    20 G" icon
 shot deck_notice_over_menu
 close

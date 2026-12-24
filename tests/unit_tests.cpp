@@ -1239,6 +1239,125 @@ static void test_ask_page() {
   io.AddMousePosEvent(-100.0f, -100.0f);
 }
 
+// An action of the left list asks before it runs, on the same kind of page, unless the host says that it does not.
+static void test_action_asks() {
+  std::map<std::string, std::string> applied, file;
+  Model m = make_model(&applied);
+  CallbackStore store([&](const std::string& s, const std::string& k, std::string& v) {
+                        const auto it = file.find(s + "/" + k);
+                        if (it == file.end()) return false;
+                        v = it->second;
+                        return true;
+                      },
+                      [&](const std::vector<Change>& items, std::string*) {
+                        for (const Change& i : items) file[i.section + "/" + i.key] = i.value;
+                        return true;
+                      });
+  int quits = 0, others = 0, at_once = 0;
+  bool open_when_run = false;
+  Menu* self = nullptr;
+  Menu menu(m, &store, Hooks());
+  self = &menu;
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("t")}; });
+  menu.add_action("Quit", [&] { ++quits; open_when_run = self->is_open(); }, "Quit the game?");
+  menu.add_action("Other", [&] { ++others; });                            // the question made of its label
+  menu.add_action("At once", [&] { ++at_once; }, std::string(), false);   // the option that turns it off
+  auto at = [&](const char* where) { return menu.focus_description() == where; };
+  menu.open();
+  m.set("t", "true");
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Right);   // only A asks
+  CHECK(at("list:Quit"));
+  menu.nav(Nav::Accept);
+  CHECK(at("pane:Are you sure?/Go back") && quits == 0);
+  menu.nav(Nav::Accept);
+  CHECK(at("list:Quit") && quits == 0 && menu.is_open());
+  menu.nav(Nav::Accept);
+  menu.nav(Nav::Down);
+  CHECK(at("pane:Are you sure?/Quit"));
+  menu.nav(Nav::Back);
+  CHECK(at("list:Quit") && quits == 0 && menu.is_open());
+  // Left to the list and back in, by A or Right: the same question, on the way back again
+  for (const Nav in : {Nav::Accept, Nav::Right}) {
+    menu.nav(Nav::Accept);
+    menu.nav(Nav::Down);
+    menu.nav(Nav::Left);
+    CHECK(at("list:Quit"));
+    menu.nav(in);
+    CHECK(at("pane:Are you sure?/Go back"));
+    menu.nav(Nav::Back);
+    CHECK(at("list:Quit") && menu.current_page() == nullptr);
+  }
+  // closed while the question is up, on either button: no quit, the settings are saved, no question the next time
+  menu.nav(Nav::Accept);
+  menu.nav(Nav::Down);
+  menu.close();
+  CHECK(quits == 0 && file["s/t"] == "true");
+  menu.open();
+  CHECK(at("list:One"));
+  menu.nav(Nav::Down);
+  CHECK(at("list:Quit") && menu.current_page() == nullptr);
+  // yes: once, and the menu is still open for the host, as it always was; what was changed is saved when it closes
+  m.set("t", "false");
+  menu.nav(Nav::Accept);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Accept);
+  CHECK(quits == 1 && open_when_run && at("list:Quit") && m.unsaved());
+  menu.close();
+  CHECK(file["s/t"] == "false" && !m.unsaved());
+  // the other two
+  menu.open();
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Accept);
+  CHECK(at("pane:Are you sure?/Go back") && others == 0);
+  menu.nav(Nav::Down);
+  CHECK(at("pane:Are you sure?/Other"));
+  menu.nav(Nav::Accept);
+  CHECK(others == 1);
+  menu.nav(Nav::Down);
+  menu.nav(Nav::Accept);
+  CHECK(at("list:At once") && at_once == 1);
+  // the mouse, in the list and on the buttons; the list's entries are 36 apart, a line between the page and the actions
+  ImGuiIO& io = ImGui::GetIO();
+  auto click = [&](float x, float y) {
+    io.AddMousePosEvent(x, y);
+    draw_frame(menu);
+    draw_frame(menu);
+    io.AddMouseButtonEvent(0, true);
+    draw_frame(menu);
+    io.AddMouseButtonEvent(0, false);
+    draw_frame(menu);
+  };
+  draw_frame(menu);
+  const ImGuiWindow* list = drawn_window("##entries");
+  CHECK(list != nullptr);
+  if (!list) return;
+  const float x = list->Pos.x + 60.0f, bottom = list->DC.CursorMaxPos.y;   // under the last of the three actions
+  const float quit_y = bottom - 2.0f * 36.0f - 15.0f, other_y = bottom - 36.0f - 15.0f;
+  auto button = [&](int i) {
+    const ImGuiWindow* text = drawn_window("##text");
+    CHECK(text != nullptr);
+    if (text) click(text->Pos.x + 50.0f, text->Pos.y + text->Size.y + 18.0f + 36.0f * float(i) + 15.0f);
+  };
+  click(x, quit_y);
+  CHECK(at("pane:Are you sure?/Go back") && quits == 1);
+  click(x, quit_y);   // again: still the question
+  CHECK(at("pane:Are you sure?/Go back") && quits == 1);
+  button(0);
+  CHECK(at("list:Quit") && quits == 1);
+  click(x, quit_y);
+  click(x, other_y);   // from one question to the other: the first is gone
+  CHECK(at("pane:Are you sure?/Go back") && menu.entry_label() == "Other");
+  menu.nav(Nav::Left);
+  menu.nav(Nav::Up);
+  CHECK(at("list:Quit") && menu.current_page() == nullptr);
+  click(x, quit_y);
+  button(1);
+  CHECK(at("list:Quit") && quits == 2 && others == 1);
+  io.AddMousePosEvent(-100.0f, -100.0f);
+}
+
 // The room for the help is the page's, not the row's; two lines as before when nothing needs more.
 static void test_help_room() {
   std::map<std::string, std::string> applied;
@@ -2151,6 +2270,7 @@ int main() {
   test_wants_draw();   // draws: after test_mouse_remember has given ImGui a display and its font
   test_text_and_progress_rows();   // these draw as well
   test_ask_page();
+  test_action_asks();
   test_help_room();
   test_two_line_list();
   test_notice_places();

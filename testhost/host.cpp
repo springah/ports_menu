@@ -378,7 +378,7 @@ void Host::build_menu() {
       return rows;
     });
   }
-  menu->add_action("Quit", [this] { quit = true; }, "Quit? A again to quit");
+  menu->add_action("Quit", [this] { quit = true; }, "Quit the game?");
 }
 
 void Host::draw_game_picture(ImVec2 display) {

@@ -43,6 +43,7 @@ hooks.set_paused = [](bool p) { /* stop or resume game time */ };   // optional:
 hooks.quit = [] { /* quit the game */ };
 pmenu::Menu menu(model, &ini, hooks);
 menu.add_category("Display", [] { return std::vector<pmenu::Row>{pmenu::Row::setting("vsync")}; });
+menu.add_action("Quit", [] { /* quit the game */ }, "Quit the game?");   // asks first
 
 // every frame, open or not:
 bool menu_owns_input = menu.update_input(raw_input, dt);   // true: the game gets no input this frame
@@ -113,6 +114,10 @@ pmenu::Row::open_page("Reset all settings", [&] {
       std::vector<pmenu::AskButton>{{"Keep my settings", nullptr}, {"Reset to defaults", [&] { model.reset_all(); }}});
 });
 ```
+
+- **Quit asks.** An entry made with `add_action` opens such a page before it runs: "Are you sure?", the host's question
+  (left empty, the label and a question mark), "Go back" with the cursor on it, and the label. B, or closing the menu, is no
+  answer. The last argument `asks`, set to `false`, turns the question off. Start+Back held 3 seconds does not ask.
 
 ## Games on the ReXGlue SDK
 
@@ -193,7 +198,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 18".
+passed, 0 tests failed out of 19".
 
 ## The test host
 

@@ -586,7 +586,10 @@ class Menu {
   // The left list, top to bottom.
   void add_category(std::string label, std::function<std::vector<Row>()> rows);
   void add_page(std::string label, std::unique_ptr<Page> page, std::function<std::string()> badge = nullptr);
-  void add_action(std::string label, std::function<void()> run, std::string confirm_text = std::string());
+  // An action, such as "Quit", asks before it runs: a page (AskPage) "Are you sure?" with `question` ("Quit the game?"; left
+  // empty, the label and a question mark) and two buttons, "Go back" with the cursor on it, and the label. `asks` false: it
+  // runs at once. Start + Back held does not come this way and asks nothing (Hooks::quit).
+  void add_action(std::string label, std::function<void()> run, std::string question = std::string(), bool asks = true);
 
   // Every frame, open or not, before draw(). True = the game must not see this frame's input.
   bool update_input(const RawInput& in, float dt);
@@ -667,8 +670,8 @@ class Menu {
     std::unique_ptr<Page> page;
     std::function<std::string()> badge;
     std::function<void()> run;
-    std::string confirm;
-    std::vector<std::unique_ptr<Page>> stack;   // sub pages pushed over `page`
+    std::string question;                       // an action's; empty = it does not ask
+    std::vector<std::unique_ptr<Page>> stack;   // sub pages pushed over `page`; of an action, its question while it is up
   };
   struct Button {
     std::string label;
@@ -711,7 +714,6 @@ class Menu {
   Page* shown_ = nullptr;        // told on_show and not yet on_leave
   Zone zone_ = Zone::List;
   int button_ = 0;
-  int confirm_entry_ = -1;
   std::string capture_id_;               // a key row waits: its setting
   std::shared_ptr<Capture> capture_;     // a capture row waits
   std::string capture_label_;

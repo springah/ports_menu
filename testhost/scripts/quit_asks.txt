@@ -1,0 +1,62 @@
+# Quit asks first, the cursor on the way back; only its own button quits. With the pad and the keyboard as they really
+# arrive.
+size 1280 800
+open
+nav down 6
+expect focus list:Quit
+# A asks; A again, or held, is the way back and does not quit
+press a
+expect focus "pane:Are you sure?/Go back"
+shot quit_asks
+press a
+expect focus list:Quit
+hold a
+frames 60
+expect focus "pane:Are you sure?/Go back"
+release a
+# B goes back, also from the other button
+press down
+expect focus "pane:Are you sure?/Quit"
+shot quit_asks_on_quit
+press b
+expect focus list:Quit
+expect open yes
+# the same with Enter and Escape
+key Enter
+expect focus "pane:Are you sure?/Go back"
+key Enter
+expect focus list:Quit
+key Enter
+key DownArrow
+key Escape
+expect focus list:Quit
+expect open yes
+# the menu closed while the question is up: nothing quits, and the question is gone
+key Enter
+key DownArrow
+key F4
+expect open no
+key F4
+expect focus list:Debug
+nav down
+press a
+press down
+press start+back
+expect open no
+press start+back
+expect focus list:Debug
+# LB goes to another page: the question is gone as well
+nav down
+press a
+press lb
+nav b
+nav down
+expect focus list:Quit
+expect quit no
+expect log-count "action Quit" 0
+# yes
+press a
+press down
+press a
+expect quit yes
+expect log-count "action Quit" 1
