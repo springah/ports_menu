@@ -918,7 +918,8 @@ void Menu::draw_notices(const Frame& f) {
     const float icon = 56.0f * s;
     if (n.icon.valid()) {
       const ImVec2 p = ImGui::GetCursorScreenPos();
-      ImGui::GetWindowDrawList()->AddImage(ImTextureRef(n.icon.texture), p, ImVec2(p.x + icon, p.y + icon), n.icon.uv0, n.icon.uv1);
+      ImGui::GetWindowDrawList()->AddImage(ImTextureRef(n.icon.texture), p, ImVec2(p.x + icon, p.y + icon), n.icon.uv0, n.icon.uv1,
+                                             col(ImVec4(1, 1, 1, 1)));   // comes and goes with the box
       ImGui::Dummy(ImVec2(icon, icon));
       ImGui::SameLine();
     }

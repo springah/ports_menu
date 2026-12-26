@@ -1684,6 +1684,42 @@ static void test_notice_places() {
   CHECK((shown == std::vector<std::string>{"1/b", "2/b", "3/b", "4/b", "5/"}));
 }
 
+// A notice's picture comes and goes with its box and its text: read from what is handed to the renderer.
+static void test_notice_picture_fades() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  Icon icon;
+  icon.texture = (ImTextureID)0x1234;   // drawn by nobody here
+  menu.notice("Title", "Body", icon, 2.0f);
+  draw_frame(menu, 10.0);   // its first moment
+  draw_frame(menu, 10.0);
+  // the alpha of the picture's corners (-1: not there, or not all the same), and of the box: the first thing in the window
+  auto alphas = [&](double time) {
+    draw_frame(menu, time);
+    std::pair<int, int> found(-1, -1);
+    const ImGuiWindow* w = drawn_window("##pmenu_notice0");
+    if (!w) return found;
+    const ImDrawList& dl = *w->DrawList;
+    for (const ImDrawCmd& cmd : dl.CmdBuffer) {
+      if (cmd.TexRef._TexID != icon.texture || cmd.ElemCount == 0) continue;
+      for (unsigned i = 0; i < cmd.ElemCount; ++i) {
+        const int a = int(dl.VtxBuffer[int(cmd.VtxOffset) + dl.IdxBuffer[int(cmd.IdxOffset + i)]].col >> IM_COL32_A_SHIFT);
+        if (i > 0 && a != found.first) return std::make_pair(-1, -1);
+        found.first = a;
+      }
+    }
+    if (dl.VtxBuffer.Size > 0) found.second = int(dl.VtxBuffer[dl.IdxBuffer[0]].col >> IM_COL32_A_SHIFT);
+    return found;
+  };
+  auto near_to = [](int a, float want) { return std::fabs(float(a) - 255.0f * want) <= 1.5f; };
+  const float box = menu.theme().window_bg.w;
+  for (const auto& [time, want] : {std::pair<double, float>{10.05, 0.2f}, {10.125, 0.5f}, {11.0, 1.0f}, {11.8, 0.5f}, {11.9, 0.25f}}) {
+    const auto a = alphas(time);
+    CHECK(near_to(a.first, want) && near_to(a.second, want * box));
+  }
+}
+
 // Setting::waits: the star follows the host's answer, apply runs both ways.
 static void test_waits() {
   std::string applied;
@@ -2429,6 +2465,7 @@ int main() {
   test_help_room();
   test_two_line_list();
   test_notice_places();
+  test_notice_picture_fades();
   test_layout_scale();
   test_waits();
   test_settle();

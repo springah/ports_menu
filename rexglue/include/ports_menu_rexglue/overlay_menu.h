@@ -132,8 +132,8 @@ class OverlayMenu {
   // SDK tells the game itself. Any thread, after SetUp.
   bool ShowAchievementsForGame(std::function<void()> on_closed);
 
-  // The game is about to end with the menu open: what was changed is written now. False with the reason when it could not be.
-  // UI thread.
+  // What was changed is written now, not when the menu closes: the game is about to end with the menu open, or it has changed a
+  // setting itself with the menu closed. False with the reason when it could not be. UI thread.
   bool SaveNow(std::string* why = nullptr);
 
   // The fullscreen cvar has this value because of the menu, which saves it itself when it closes.

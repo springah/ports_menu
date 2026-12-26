@@ -381,7 +381,7 @@ bool OverlayMenu::SaveNow(std::string* why) {
   int written = 0;
   std::string reason;
   if (model_.save(*store_, &written, &reason)) {
-    REXLOG_WARN("menu: saved {} setting(s) as the game ends", written);
+    REXLOG_WARN("menu: saved {} setting(s) because the game asked for it", written);
     return true;
   }
   REXLOG_ERROR("menu: the changed settings could not be saved: {}", reason);
