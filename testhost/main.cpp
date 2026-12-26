@@ -232,6 +232,9 @@ struct Runner {
       host->light_theme = arg(1) == "light";
       host->build_menu();
       frames(1);
+    } else if (c == "text-size") {   // text-size normal|largest: the size of all text
+      host->largest_text = arg(1) == "largest";
+      frames(2);
     } else if (c == "rule") {
       host->menu->save_rule = arg(1) == "savebutton" ? pmenu::SaveRule::SaveButton : pmenu::SaveRule::OnClose;
     } else if (c == "shot") {

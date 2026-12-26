@@ -437,6 +437,11 @@ void Host::frame(const RawInput& in, float dt, ImVec2 display, ImFont* const* fo
   Frame f;
   f.display = display;
   f.font = pick_font(fonts, font_count, display);
+  for (int i = 0; i + 2 < font_count && largest_text; ++i)
+    if (fonts[i] == f.font) {
+      f.font = fonts[i + 2];
+      break;
+    }
   f.time = time;
   menu->draw(f);
   ImGui::Render();

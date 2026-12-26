@@ -922,6 +922,11 @@ void Menu::draw_notices(const Frame& f) {
                                              col(ImVec4(1, 1, 1, 1)));   // comes and goes with the box
       ImGui::Dummy(ImVec2(icon, icon));
       ImGui::SameLine();
+      // the text level with the picture's middle; one that is higher than the picture starts at its top
+      float text_h = ImGui::GetTextLineHeight();
+      if (!n.body.empty())
+        text_h += ImGui::GetStyle().ItemSpacing.y + ImGui::CalcTextSize(n.body.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y;
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::floor(std::max(icon - text_h, 0.0f) * 0.5f));
     }
     ImGui::BeginGroup();
     ImGui::TextColored(t.marker, "%s", n.title.c_str());

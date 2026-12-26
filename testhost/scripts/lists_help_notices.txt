@@ -91,3 +91,15 @@ shot progress_row
 wait 7
 expect status "Installed. It runs from the next start."
 close
+# the text of a notice level with its picture: two lines, one line, more than the picture is high; and no picture
+wait 5
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+notice "Only one line" "" icon
+notice "No picture" "The text starts at the top."
+shot notice_text_level
+wait 6
+text-size largest
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+notice "Only one line" "" icon
+notice "A long one" "A made-up text that needs more than one line of its own, so that all of it is higher than the picture is." icon
+shot notice_text_level_largest

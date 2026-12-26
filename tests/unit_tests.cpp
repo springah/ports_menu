@@ -1720,6 +1720,86 @@ static void test_notice_picture_fades() {
   }
 }
 
+// The text of a notice is level with the middle of its picture, and neither moves the box nor makes it higher.
+static void test_notice_text_level() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Icon icon;
+  icon.texture = (ImTextureID)0x1234;   // drawn by nobody here
+  struct Seen {
+    float box_y = 0, box_h = 0, picture = 0, picture_h = 0, text_top = 0, text = 0, text_h = 0;   // picture, text: the middles
+  };
+  const float pad = Theme().window_padding.y * 0.8f, gap = ImGui::GetStyle().ItemSpacing.y;
+  // every line is of H's, so that the letters' own edges tell where the lines are
+  auto look = [&](const char* body, const Icon& picture, float size) {
+    Menu menu(m, nullptr, Hooks());
+    menu.notice_at = NoticeAt::BottomRight;
+    menu.notice("HHH", body, picture, 4.0f);
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280, 720);
+    io.DeltaTime = 1.0f / 60.0f;
+    ImFontGlyph h;
+    for (const double time : {10.0, 10.0, 11.0, 11.0}) {   // (the box finds its size in the first ones)
+      ImGui::NewFrame();
+      ImGui::PushFont(nullptr, size);
+      Frame f;
+      f.time = time;
+      menu.draw(f);
+      h = *ImGui::GetFontBaked()->FindGlyph('H');
+      const float k = size / ImGui::GetFontBaked()->Size;
+      h.Y0 *= k;
+      h.Y1 *= k;
+      ImGui::PopFont();
+      ImGui::Render();
+    }
+    Seen seen;
+    const ImGuiWindow* w = drawn_window("##pmenu_notice0");
+    CHECK(w != nullptr);
+    if (!w) return seen;
+    seen.box_y = w->Pos.y;
+    seen.box_h = w->Size.y;
+    const ImDrawList& dl = *w->DrawList;
+    float p0 = 1e9f, p1 = -1e9f, t0 = 1e9f, t1 = -1e9f;
+    const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+    for (const ImDrawCmd& cmd : dl.CmdBuffer)
+      for (unsigned i = 0; i < cmd.ElemCount; ++i) {
+        const ImDrawVert& v = dl.VtxBuffer[int(cmd.VtxOffset) + dl.IdxBuffer[int(cmd.IdxOffset + i)]];
+        if (cmd.TexRef._TexID == icon.texture) {
+          p0 = std::min(p0, v.pos.y);
+          p1 = std::max(p1, v.pos.y);
+        } else if (v.pos.y > w->Pos.y + 4.0f && v.pos.y < w->Pos.y + w->Size.y - 4.0f && v.pos.x > w->Pos.x + 8.0f &&
+                   v.pos.x < w->Pos.x + w->Size.x - 8.0f && (v.uv.x != white.x || v.uv.y != white.y)) {   // a letter
+          t0 = std::min(t0, v.pos.y);
+          t1 = std::max(t1, v.pos.y);
+        }
+      }
+    CHECK(t1 > t0);
+    t0 -= h.Y0;            // the first line's top, the last one's bottom
+    t1 += size - h.Y1;
+    seen.text_top = t0 - w->Pos.y;
+    seen.text = (t0 + t1) * 0.5f;
+    seen.text_h = t1 - t0;
+    seen.picture = (p0 + p1) * 0.5f;
+    seen.picture_h = p1 - p0;
+    return seen;
+  };
+  // the default size, the two larger ones of a player's choice, and the highest that fits a row
+  for (const float size : {18.0f, 20.0f, 22.0f, 27.0f})
+    for (const char* body : {"HHH", ""}) {
+      const Seen s = look(body, icon, size);
+      const float lines = *body ? 2.0f * size + gap : size;
+      CHECK(std::fabs(s.text_h - lines) <= 1.5f && s.picture_h == 56.0f);
+      CHECK(std::fabs(s.text - s.picture) <= 1.5f);
+      CHECK(std::fabs(s.box_h - (std::max(56.0f, lines) + 2.0f * pad)) <= 1.5f);   // the higher of the two (ImGui rounds)
+      CHECK(std::fabs(s.box_y + s.box_h - 708.0f) <= 1.0f);
+      const Seen bare = look(body, Icon(), size);   // without a picture: from the top, as ever
+      CHECK(std::fabs(bare.text_top - pad) <= 1.5f && std::fabs(bare.box_h - (lines + 2.0f * pad)) <= 1.5f);
+    }
+  // a text higher than the picture starts at the picture's top
+  const Seen high = look("H\nH\nH\nH", icon, 18.0f);
+  CHECK(std::fabs(high.text_top - pad) <= 1.5f && high.text_h > 56.0f && std::fabs(high.box_h - (high.text_h + 2.0f * pad)) <= 1.5f);
+}
+
 // Setting::waits: the star follows the host's answer, apply runs both ways.
 static void test_waits() {
   std::string applied;
@@ -2466,6 +2546,7 @@ int main() {
   test_two_line_list();
   test_notice_places();
   test_notice_picture_fades();
+  test_notice_text_level();
   test_layout_scale();
   test_waits();
   test_settle();

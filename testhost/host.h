@@ -32,7 +32,8 @@ struct Host {
   bool pause_hook = false;        // give the menu the optional pause hook (set before build_menu)
   bool use_extras = false;        // one more entry, "Extra" (set before build_menu); the window mode has it
   bool light_theme = false;       // a host with colours of its own (set before build_menu)
-  bool device_gone = false;       // "Use the device" has been off: back on only at the next start
+  bool largest_text = false;      // two sizes up from what the library picks, as the hosts' largest text is
+  bool device_gone = false;      // "Use the device" has been off: back on only at the next start
   bool test_runs = false;         // the made-up thing that must not go on once its page is left
   bool paused = false;
   bool quit = false;
