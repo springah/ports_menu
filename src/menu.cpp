@@ -917,16 +917,20 @@ void Menu::draw_notices(const Frame& f) {
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // over the menu too
     const float icon = 56.0f * s;
     if (n.icon.valid()) {
-      const ImVec2 p = ImGui::GetCursorScreenPos();
+      // the picture and the text share one middle: the lower of the two moves down, by whole pixels
+      const ImVec2 gap = ImGui::GetStyle().ItemSpacing;
+      float text_h = ImGui::GetTextLineHeight();
+      if (!n.body.empty())
+        text_h += gap.y + ImGui::CalcTextSize(n.body.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x - icon - gap.x).y;
+      const float picture_down = std::round(std::max(text_h - icon, 0.0f) * 0.5f);
+      const float text_down = std::round(std::max(icon - text_h, 0.0f) * 0.5f);
+      ImVec2 p = ImGui::GetCursorScreenPos();
+      p.y = std::floor(p.y) + picture_down;   // on a whole pixel, as ImGui puts the text
       ImGui::GetWindowDrawList()->AddImage(ImTextureRef(n.icon.texture), p, ImVec2(p.x + icon, p.y + icon), n.icon.uv0, n.icon.uv1,
                                              col(ImVec4(1, 1, 1, 1)));   // comes and goes with the box
       ImGui::Dummy(ImVec2(icon, icon));
       ImGui::SameLine();
-      // the text level with the picture's middle; one that is higher than the picture starts at its top
-      float text_h = ImGui::GetTextLineHeight();
-      if (!n.body.empty())
-        text_h += ImGui::GetStyle().ItemSpacing.y + ImGui::CalcTextSize(n.body.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y;
-      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::floor(std::max(icon - text_h, 0.0f) * 0.5f));
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_down);
     }
     ImGui::BeginGroup();
     ImGui::TextColored(t.marker, "%s", n.title.c_str());

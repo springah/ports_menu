@@ -91,7 +91,7 @@ shot progress_row
 wait 7
 expect status "Installed. It runs from the next start."
 close
-# the text of a notice level with its picture: two lines, one line, more than the picture is high; and no picture
+# the text of a notice and its picture share one middle: two lines, one line, a text higher than the picture; and no picture
 wait 5
 notice "Award unlocked" "Stand-in award 4    20 G" icon
 notice "Only one line" "" icon

@@ -1720,7 +1720,7 @@ static void test_notice_picture_fades() {
   }
 }
 
-// The text of a notice is level with the middle of its picture, and neither moves the box nor makes it higher.
+// The text of a notice and its picture share one middle, whichever is the higher; the box is as high as that one needs.
 static void test_notice_text_level() {
   std::map<std::string, std::string> applied;
   Model m = make_model(&applied);
@@ -1729,14 +1729,14 @@ static void test_notice_text_level() {
   struct Seen {
     float box_y = 0, box_h = 0, picture = 0, picture_h = 0, text_top = 0, text = 0, text_h = 0;   // picture, text: the middles
   };
-  const float pad = Theme().window_padding.y * 0.8f, gap = ImGui::GetStyle().ItemSpacing.y;
+  ImVec2 display(1280, 720);
   // every line is of H's, so that the letters' own edges tell where the lines are
   auto look = [&](const char* body, const Icon& picture, float size) {
     Menu menu(m, nullptr, Hooks());
     menu.notice_at = NoticeAt::BottomRight;
     menu.notice("HHH", body, picture, 4.0f);
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(1280, 720);
+    io.DisplaySize = display;
     io.DeltaTime = 1.0f / 60.0f;
     ImFontGlyph h;
     for (const double time : {10.0, 10.0, 11.0, 11.0}) {   // (the box finds its size in the first ones)
@@ -1744,8 +1744,9 @@ static void test_notice_text_level() {
       ImGui::PushFont(nullptr, size);
       Frame f;
       f.time = time;
+      f.display = display;
       menu.draw(f);
-      h = *ImGui::GetFontBaked()->FindGlyph('H');
+      h =*ImGui::GetFontBaked()->FindGlyph('H');
       const float k = size / ImGui::GetFontBaked()->Size;
       h.Y0 *= k;
       h.Y1 *= k;
@@ -1783,21 +1784,32 @@ static void test_notice_text_level() {
     seen.picture_h = p1 - p0;
     return seen;
   };
-  // the default size, the two larger ones of a player's choice, and the highest that fits a row
-  for (const float size : {18.0f, 20.0f, 22.0f, 27.0f})
-    for (const char* body : {"HHH", ""}) {
-      const Seen s = look(body, icon, size);
-      const float lines = *body ? 2.0f * size + gap : size;
-      CHECK(std::fabs(s.text_h - lines) <= 1.5f && s.picture_h == 56.0f);
-      CHECK(std::fabs(s.text - s.picture) <= 1.5f);
-      CHECK(std::fabs(s.box_h - (std::max(56.0f, lines) + 2.0f * pad)) <= 1.5f);   // the higher of the two (ImGui rounds)
-      CHECK(std::fabs(s.box_y + s.box_h - 708.0f) <= 1.0f);
-      const Seen bare = look(body, Icon(), size);   // without a picture: from the top, as ever
-      CHECK(std::fabs(bare.text_top - pad) <= 1.5f && std::fabs(bare.box_h - (lines + 2.0f * pad)) <= 1.5f);
-    }
-  // a text higher than the picture starts at the picture's top
-  const Seen high = look("H\nH\nH\nH", icon, 18.0f);
-  CHECK(std::fabs(high.text_top - pad) <= 1.5f && high.text_h > 56.0f && std::fabs(high.box_h - (high.text_h + 2.0f * pad)) <= 1.5f);
+  // windows 720, 800 and 1080 lines high; in each the default size, the two larger ones of a player's choice, and the highest
+  // that fits a row; texts lower and higher than the picture, the last one broken into lines by the menu
+  int higher = 0;
+  for (const float height : {720.0f, 800.0f, 1080.0f})
+    for (const float at_720 : {18.0f, 20.0f, 22.0f, 27.0f})
+      for (const char* body : {"", "HHH", "H\nH\nH", "HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH"}) {
+        display.y = height;
+        const float scale = layout_scale(display), size = std::floor(at_720 * scale);
+        const float icon_h = 56.0f * scale, pad = Theme().window_padding.y * 0.8f * scale;
+        const Seen s = look(body, icon, size);
+        CHECK(std::fabs(s.picture_h - icon_h) < 0.01f);
+        CHECK(std::fabs(s.text - s.picture) <= 0.55f);   // half a pixel: both sit on whole ones
+        CHECK(std::fabs(s.box_h - (std::max(icon_h, s.text_h) + 2.0f * pad)) < 2.5f);   // the higher of the two (ImGui rounds down three times)
+        CHECK(std::fabs(s.box_y + s.box_h - (height - 12.0f * scale)) <= 1.0f);
+        const float above = std::min(s.text_top, s.picture - 0.5f * s.picture_h - s.box_y);
+        const float below = s.box_h - std::max(s.text_top + s.text_h, s.picture + 0.5f * s.picture_h - s.box_y);
+        CHECK(std::fabs(above - below) <= 1.5f);
+        const Seen bare = look(body, Icon(), size);   // without a picture: from the top, as ever
+        CHECK(std::fabs(bare.text_top - pad) <= 1.0f && std::fabs(bare.box_h - (bare.text_h + 2.0f * pad)) < 2.0f);
+        if (s.text_h > icon_h) {
+          ++higher;
+          CHECK(s.text_top == bare.text_top);   // the picture moves, not the text
+          if (s.text_h == bare.text_h) CHECK(s.box_h == bare.box_h);   // (the same number of lines) and the box grows for it no more
+        }
+      }
+  CHECK(higher >= 24);
 }
 
 // Setting::waits: the star follows the host's answer, apply runs both ways.
