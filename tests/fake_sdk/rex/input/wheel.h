@@ -1,6 +1,7 @@
 // Stand-in, see cvar.h: of the SDK's wheel types what the pages use, under the same names.
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -12,6 +13,7 @@ inline constexpr uint32_t kWheelUserIndex = 0;
 inline constexpr std::array<std::string_view, 22> kWheelButtonNames = {
     "a",  "b",    "x",    "y",     "start",    "back",       "lb",    "rb",    "ls",    "rs",    "up",
     "down", "left", "right", "shift_up", "shift_down", "gear1", "gear2", "gear3", "gear4", "gear5", "gear6"};
+inline constexpr size_t kWheelButtonsPerName = 4;
 inline constexpr float kWheelCaptureSeconds = 8.0f;
 
 enum class WheelCaptureKind : uint8_t { kSteering, kPedal, kButton };
@@ -40,6 +42,7 @@ struct WheelSetupInfo {
   std::string buttons_map;
   bool buttons_auto = true;
   uint32_t names_held = 0;
+  std::string buttons_held;
   std::string raw_held;
   std::vector<std::string> other_devices;
 };

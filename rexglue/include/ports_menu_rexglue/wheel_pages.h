@@ -5,8 +5,13 @@
 // hands back the value in the setting's own format. The pages read the device itself, so they show what the wheel does while
 // the game gets a wheel at rest (keeping the wheel from the game while InputClaimed() is the game's part).
 //
+// A name on the Wheel buttons page can have up to four buttons and is held while any of them is: the setting has it once for each
+// ("gear1:12 gear1:14"). The page looks the same for it: only when a new button is pressed for a name that the player has given
+// one before, a page asks whether to add it, to replace what is there or to leave it. One of several is taken away by pressing it.
+//
 // How a game takes them: in its CMake file, set PMENU_REXGLUE_WHEEL to ON before the library is added (off by default, because
-// it needs an SDK with the wheel calls: WheelCaptureStart / Poll / Cancel, GetWheelSetupInfo, GetWheelFFTestInfo, WheelFFTest).
+// it needs an SDK with the wheel calls: WheelCaptureStart / Poll / Cancel, GetWheelSetupInfo, GetWheelFFTestInfo, WheelFFTest, and
+// with several buttons for a name: kWheelButtonsPerName, WheelSetupInfo::buttons_held).
 // Then:
 //
 //   WheelHost wheel;
@@ -75,7 +80,7 @@ struct WheelHost {
   std::map<std::string, WheelRowChange> rows;
 
   // The same for the Wheel buttons page (label, help, hidden), by the SDK's names (kWheelButtonNames: "a", "shift_up", "gear1" ...). `help` is a
-  // sentence after "Choose it, then press the button on the wheel.".
+  // sentence after "Choose it, then press the button on the wheel." (not shown on a row with several buttons).
   std::map<std::string, WheelRowChange> buttons;
 
   bool forces = true;                       // false: no force settings and no "Test the forces"

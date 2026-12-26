@@ -37,6 +37,7 @@ using rex::input::WheelSetupInfo;
 constexpr uint32_t kUser = rex::input::kWheelUserIndex;
 constexpr const char* kButtonsSetting = "wheel_buttons";
 static_assert(rex::input::kWheelButtonNames.size() == kWheelButtonCount, "the SDK has other wheel buttons than wheel_table.cpp");
+static_assert(rex::input::kWheelButtonsPerName == kWheelButtonsEach, "the SDK takes another number of buttons for a name");
 
 struct AxisRow {
   const char* setting;
@@ -72,12 +73,6 @@ std::string Shortened(const std::string& name, size_t letters) {
   return name.substr(0, end) + "...";
 }
 
-std::string ButtonText(const std::string& value) {
-  const size_t slash = value.find('/');
-  return slash == std::string::npos ? "Button " + value
-                                    : "Button " + value.substr(slash + 1) + " on " + value.substr(0, slash);
-}
-
 // ── What the pages share ─────────────────────────────────────────────────────
 
 struct Wheel {
@@ -102,12 +97,7 @@ struct Wheel {
     const Setting* const s = menu.model().find(id);
     return s != nullptr ? s->label : std::string();
   }
-  std::string ButtonLabel(std::string_view name) const {
-    for (const WheelButton& b : WheelButtonRows(host, false)) {
-      if (name == b.name) return b.label;
-    }
-    return "?";
-  }
+  std::string ButtonLabel(std::string_view name) const { return WheelButtonLabel(host, name); }
 
   bool DryRun() const {
     WheelFFTestInfo ff;
@@ -202,33 +192,104 @@ Capture WaitFor(const WheelPtr& w, const std::string& what, WheelCaptureKind kin
 
 // ── Wheel buttons ────────────────────────────────────────────────────────────
 
-void Assign(const WheelPtr& w, const std::string& name, const WheelCaptureResult& result) {
+// The buttons as they are at this moment. A page that asks may stand while "Undo changes" is pressed, so its answers ask again.
+struct ButtonsNow {
+  WheelButtonPairs pairs;
+  bool automatic = false;
+};
+ButtonsNow Now(const WheelPtr& w) {
   const std::optional<WheelSetupInfo> info = w->Info();
-  const WheelButtonPairs pairs = ParseWheelButtons(info ? info->buttons_map : w->menu.model().get(kButtonsSetting));
-  bool shared = false;
-  std::string taken;
-  for (const auto& [n, value] : pairs) {
-    if (n != name && Lower(value) == Lower(result.setting)) {
-      shared = true;
-      // A name the game has no use for is not worth a word.
-      if (!ChangeOf(w->host.buttons, n).hidden) taken += (taken.empty() ? "" : ", ") + w->ButtonLabel(n);
-    }
-  }
-  // The button it has already: the setting stays as it was written.
-  if (shared || Lower(WheelButtonOf(pairs, name)) != Lower(result.setting)) {
-    w->Set(kButtonsSetting, WithWheelButton(pairs, name, result.setting));
-  }
-  std::string said = w->ButtonLabel(name) + ": button " + std::to_string(result.index);
-  if (!result.on_wheel) said += " on " + DeviceText(result.vendor, result.product, result.device_name);
-  if (!taken.empty()) said += ", taken from " + taken;
-  w->menu.status(said + ".", false);
+  const std::string setting = w->menu.model().get(kButtonsSetting);
+  return {ParseWheelButtons(info ? info->buttons_map : setting), info ? info->buttons_auto : setting == "auto"};
 }
 
-void ClearButton(const WheelPtr& w, const WheelButtonPairs& pairs, const std::string& name) {
-  const std::string left = WithoutWheelButton(w->host, pairs, name);
+// One of the name's buttons, or all of them with an empty `value`.
+void ClearButton(const WheelPtr& w, const std::string& name, const std::string& value = "") {
+  const WheelButtonPairs pairs = Now(w).pairs;
+  const std::vector<std::string> had = WheelButtonsOf(pairs, name);
+  if (value.empty() ? had.empty() : !HasButton(had, value)) return;   // gone meanwhile
+  const std::string left = WithoutWheelButton(w->host, pairs, name, value);
   w->Set(kButtonsSetting, left);
-  w->menu.status(left == "auto" ? "No button was left, so all are on auto again." : w->ButtonLabel(name) + " has no button.",
+  const std::vector<std::string> rest = WheelButtonsOf(ParseWheelButtons(left), name);
+  w->menu.status(left == "auto"  ? "No button was left, so all are on auto again."
+                 : rest.empty() ? w->ButtonLabel(name) + " has no button."
+                                : w->ButtonLabel(name) + ": " + InSentence(ButtonsText(rest)) + ".",
                  false);
+}
+
+// Who else has this button, as labels. `shared` also for a name the game has no use for: that is not worth a word.
+std::string TakenFrom(const WheelPtr& w, const WheelButtonPairs& pairs, const std::string& name, const std::string& value,
+                      bool* shared = nullptr) {
+  std::string taken;
+  for (const auto& [n, v] : pairs) {
+    if (n == name || Lower(v) != Lower(value)) continue;
+    if (shared != nullptr) *shared = true;
+    if (!ChangeOf(w->host.buttons, n).hidden) taken += (taken.empty() ? "" : ", ") + w->ButtonLabel(n);
+  }
+  return taken;
+}
+
+std::string PressedText(const WheelCaptureResult& result) {
+  std::string button = "button " + std::to_string(result.index);
+  if (!result.on_wheel) button += " on " + DeviceText(result.vendor, result.product, result.device_name);
+  return button;
+}
+
+// Gives `name` the button that was pressed: beside those it has with `add` (where the player gave it those), or in their place.
+void PutButton(const WheelPtr& w, const std::string& name, const WheelCaptureResult& result, bool add) {
+  const ButtonsNow now = Now(w);
+  const std::vector<std::string> had = WheelButtonsOf(now.pairs, name);
+  add = add && !now.automatic && !had.empty();
+  const std::string label = w->ButtonLabel(name);
+  if (add && had.size() >= kWheelButtonsEach && !HasButton(had, result.setting)) {
+    w->menu.status(label + " has as many buttons as it can have.", true);
+    return;
+  }
+  const std::string taken = TakenFrom(w, now.pairs, name, result.setting);
+  w->Set(kButtonsSetting, WithWheelButton(now.pairs, name, result.setting, add));
+  w->menu.status(label + (add ? ": added " : ": ") + PressedText(result) + (taken.empty() ? "" : ", taken from " + taken) + ".", false);
+}
+
+// The button that was pressed for `name`: on a name without one, or on auto (what auto gives is nobody's choice), it is
+// taken at once. Where the player has given one before, a page asks what the new one is for.
+void Assign(const WheelPtr& w, const std::string& name, const WheelCaptureResult& result) {
+  const ButtonsNow now = Now(w);
+  const std::vector<std::string> had = WheelButtonsOf(now.pairs, name);
+  const bool has = HasButton(had, result.setting);
+  bool shared = false;
+  const std::string taken = TakenFrom(w, now.pairs, name, result.setting, &shared);
+  const std::string label = w->ButtonLabel(name), button = PressedText(result);
+
+  if (now.automatic || had.empty() || (has && had.size() == 1)) {
+    if (has && !shared) {   // the button it has already: the setting stays as it was written
+      w->menu.status(label + ": " + button + ".", false);
+    } else {
+      PutButton(w, name, result, false);
+    }
+    return;
+  }
+
+  // (The menu keeps the press that ends a wait from its navigation, so it cannot answer this page.)
+  std::string text;
+  std::vector<AskButton> answers;
+  if (has) {
+    text = label + " has " + button + " already.";
+    answers.push_back({"Leave it as it is"});
+    answers.push_back({"Take this button away", [w, name, value = result.setting] { ClearButton(w, name, value); }});
+  } else {
+    text = Capitalised(button) + " was pressed. " + label + " has " + InSentence(ButtonsText(had)) + ".";
+    if (!taken.empty()) text += "\n\nIt would be taken from " + taken + ".";
+    if (had.size() < kWheelButtonsEach) {
+      answers.push_back({"Add it: any of them does it", [w, name, result] { PutButton(w, name, result, true); }});
+    } else {
+      text += "\n\nThat is as many as it can have.";
+      answers.push_back({"Leave it as it is"});
+    }
+    answers.push_back({had.size() > 1 ? "Replace the old ones" : "Replace the old one",
+                       [w, name, result] { PutButton(w, name, result, false); }});
+    if (had.size() < kWheelButtonsEach) answers.push_back({"Leave it as it is"});
+  }
+  w->menu.push(std::make_unique<AskPage>(label, std::move(text), std::move(answers)));
 }
 
 std::vector<Row> ButtonRows(const WheelPtr& w) {
@@ -241,26 +302,33 @@ std::vector<Row> ButtonRows(const WheelPtr& w) {
   const std::string held_now = !info ? w->NoWheelShort() : info->raw_held.empty() ? "None" : info->raw_held;
   rows.push_back(Row::text(info ? "Buttons held now" : "Wheel", [held_now] { return held_now; }));
   for (const auto& [name, label, more] : WheelButtonRows(w->host, true)) {
-    const std::string value = WheelButtonOf(pairs, name);
-    std::string shown = value.empty() ? (automatic && !info ? "Auto" : "Not set") : ButtonText(value);
-    if (automatic && !value.empty()) shown = "Auto (button " + value + ")";
+    const std::vector<std::string> values = WheelButtonsOf(pairs, name);
     const auto slot = std::find(rex::input::kWheelButtonNames.begin(), rex::input::kWheelButtonNames.end(), name);
     const size_t bit = size_t(slot - rex::input::kWheelButtonNames.begin());
-    if (info && bit < rex::input::kWheelButtonNames.size() && (info->names_held >> bit & 1u) != 0) {
-      shown += "   held";
+    const bool held = info && bit < rex::input::kWheelButtonNames.size() && (info->names_held >> bit & 1u) != 0;
+    std::string shown = automatic && !info ? "Auto" : "Not set";
+    if (automatic && !values.empty()) {
+      shown = "Auto (button " + values.front() + ")" + (held ? "   held" : "");
+    } else if (!values.empty()) {
+      shown = ButtonsShown(values, held, info ? info->buttons_held : "", name);
     }
     Capture capture = WaitFor(w, name, WheelCaptureKind::kButton, "Press the button",
                               [w, name = name](const WheelCaptureResult& r) { Assign(w, name, r); });
-    if (!value.empty()) {
-      capture.clear = [w, pairs, name = name] { ClearButton(w, pairs, name); };
+    if (!values.empty()) {
+      capture.clear = [w, name = name] { ClearButton(w, name); };
       capture.clear_word = "no button";
     }
     rows.push_back(Row::capturing(label, [shown] { return shown; }, std::move(capture)));
     std::string help = "Choose it, then press the button on the wheel.";
+    const std::string lower = AlsoOnALowerGear(w->host, pairs, name);
     if (w->waiting == name) {
       help = "Press the button on the wheel. Esc cancels; after 8 seconds it stops by itself.";
     } else if (!info) {
       help = w->NoWheelHelp();
+    } else if (!lower.empty()) {
+      help = lower;
+    } else if (values.size() > 1) {
+      help = ButtonsText(values) + ": any of them does it. Choose it, then press a button to add or take away.";
     } else if (!more.empty()) {
       help += " " + more;
     }

@@ -132,7 +132,7 @@ is not on the SDK never builds it.
 
 The SDK is the fork at https://github.com/springah/rexglue-sdk, branch `unified/main` (not its default branch, and not the
 original rexglue-sdk, which lacks calls this part needs). All of `rexglue/`, the steering wheel pages too, compiles against
-its commit `ccf0406`. Without the wheel pages the older `2d9d501` is enough. The SDK brings its own Dear ImGui and SDL3 as
+its commit `091b21b`. Without the wheel pages the older `2d9d501` is enough. The SDK brings its own Dear ImGui and SDL3 as
 submodules.
 
 | Header (`ports_menu_rexglue/`) | What it has |
@@ -141,7 +141,7 @@ submodules.
 | `cvar_settings.h` | settings over the SDK's cvars, and a store that changes the port's ini file in place |
 | `keys_page.h` | the keyboard keys page over the `keybind_*` cvars, and the SDK's names for keys |
 | `achievements_page.h` | the list the SDK's AchievementManager keeps |
-| `wheel_pages.h` | the steering wheel pages over the SDK's `wheel_*` settings: the settings, pedals and buttons set by pressing them, live readings, a force test. A game leaves rows out and gives its own words. Built with `PMENU_REXGLUE_WHEEL` |
+| `wheel_pages.h` | the steering wheel pages over the SDK's `wheel_*` settings: the settings, pedals and buttons set by pressing them, up to four buttons for one action, live readings, a force test. A game leaves rows out and gives its own words. Built with `PMENU_REXGLUE_WHEEL` |
 | `updates_page.h` | "Check now" and what follows; how to ask, install and open a page is the host's |
 | `window_size.h` | a window size that works on the running game |
 | `input_reader.h` | keyboard, mouse and pads as the menu reads them, and the test script |
@@ -173,6 +173,7 @@ It needs an SDK with `InputSystem::SetKeyboardClaimedCallback` and `InputSystem:
 SDK does. The steering wheel pages need more of it, so they are only built for a game that sets `PMENU_REXGLUE_WHEEL` to
 `ON` before it adds this library: `rex/input/wheel.h` with the set-up and test types, and in `InputSystem`
 `GetWheelSetupInfo`, `WheelCaptureStart`, `WheelCapturePoll`, `WheelCaptureCancel`, `GetWheelFFTestInfo` and `WheelFFTest`.
+Several buttons for one action need `kWheelButtonsPerName` and `WheelSetupInfo::buttons_held` as well.
 
 ## Building
 

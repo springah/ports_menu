@@ -1,6 +1,7 @@
 // Tests for rexglue/src/wheel_pages.cpp in a real Menu, and for the store of cvar_settings.cpp, over tests/fake_sdk. What the
 // SDK's own calls do with a device is not tested here, nor is anything drawn.
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -238,6 +239,150 @@ static void test_buttons() {
   CHECK(g.model.get("wheel_buttons") == "auto" && g.menu->status_text() == "No button was left, so all are on auto again.");
 }
 
+// A new button for a name that has one asks; the SDK's map follows the setting here as it does there.
+static void test_several_buttons() {
+  Game g;
+  const auto put = [&g](const std::string& text) {
+    g.input.setup.buttons_auto = false;
+    g.input.setup.buttons_map = text;
+    rex::cvar::fake_values["wheel_buttons"] = text;
+  };
+  const std::string first = "a:5 gear1:044F:B660/0 gear2:044F:B660/1";
+  put(first);
+  const std::string before = "[Wheel]\nbuttons = " + first + "\n";
+  put_file(before);
+  g.start();
+  const auto now = [&g] { return g.model.get("wheel_buttons"); };
+  // Chooses the row, which waits at once whatever it has, and answers with a button of the shifter ("044F:B660/2") or the wheel.
+  // The wheel's button comes as pad A too, and stays down for a while: that must not answer the page that asks.
+  const auto press = [&](const char* row, const std::string& setting) {
+    const bool waits = g.wait_on(row);
+    g.input.capture.status = Status::kDone;
+    g.input.capture.setting = setting;
+    const size_t slash = setting.find('/');
+    g.input.capture.index = std::atoi(setting.c_str() + (slash == std::string::npos ? 0 : slash + 1));
+    g.input.capture.on_wheel = slash == std::string::npos;
+    g.input.capture.vendor = 0x044F;
+    g.input.capture.product = 0xB660;
+    g.pads.pads[0].a = true;
+    g.step(5);
+    g.pads.pads[0].a = false;
+    g.step(3);
+    return waits && !g.menu->capturing();
+  };
+  const auto at = [&g] { return g.menu->focus_description(); };
+  const auto answer = [&](const std::string& text) {
+    const bool ok = g.to(text);
+    g.menu->nav(Nav::Accept);
+    if (now() != "auto") put(now());
+    g.step(3);
+    return ok;
+  };
+  CHECK(g.enter({"Wheel", "Pedals and buttons", "Wheel buttons"}));
+
+  // leave: by its answer and by B
+  CHECK(press("Gear 1", "044F:B660/2") && at() == "pane:Gear 1/Add it: any of them does it");
+  CHECK(now() == first && answer("Leave it as it is") && at() == "pane:Wheel buttons/Gear 1");
+  CHECK(press("Gear 1", "044F:B660/2"));
+  g.menu->nav(Nav::Back);
+  CHECK(at() == "pane:Wheel buttons/Gear 1" && now() == first && !g.model.unsaved());
+  // the one it has, and it is the only one: nothing to ask, nothing changed
+  CHECK(press("Gear 1", "044F:b660/0") && at() == "pane:Wheel buttons/Gear 1" && now() == first);
+  CHECK(g.menu->status_text() == "Gear 1: button 0 on 044F:B660." && !g.model.unsaved());
+
+  // add
+  CHECK(press("Gear 1", "044F:B660/2") && answer("Add it: any of them does it"));
+  CHECK(now() == "a:5 gear1:044F:B660/0 gear1:044F:B660/2 gear2:044F:B660/1");
+  CHECK(g.menu->status_text() == "Gear 1: added button 2 on 044F:B660.");
+  // another gear's: taken from it once the answer is given, and said
+  CHECK(press("Gear 1", "044F:B660/1") && now() == "a:5 gear1:044F:B660/0 gear1:044F:B660/2 gear2:044F:B660/1");
+  CHECK(answer("Add it: any of them does it") && now() == "a:5 gear1:044F:B660/0 gear1:044F:B660/2 gear1:044F:B660/1");
+  CHECK(g.menu->status_text() == "Gear 1: added button 1 on 044F:B660, taken from Gear 2.");
+  // four at most: a fifth can only replace, and the cursor is on the safe answer
+  CHECK(press("Gear 1", "6") && answer("Add it: any of them does it"));
+  CHECK(now() == "a:5 gear1:044F:B660/0 gear1:044F:B660/2 gear1:044F:B660/1 gear1:6");
+  CHECK(press("Gear 1", "7") && at() == "pane:Gear 1/Leave it as it is");
+  g.menu->nav(Nav::Down);
+  CHECK(at() == "pane:Gear 1/Replace the old ones");
+  g.menu->nav(Nav::Back);
+
+  // one of several pressed again: it can go; the cursor is on the safe answer
+  CHECK(press("Gear 1", "044F:B660/1") && at() == "pane:Gear 1/Leave it as it is" && answer("Take this button away"));
+  CHECK(now() == "a:5 gear1:044F:B660/0 gear1:044F:B660/2 gear1:6");
+  CHECK(g.menu->status_text() == "Gear 1: buttons 0 on 044F:B660, 2 on 044F:B660 and 6.");
+  // replace: all it had go
+  CHECK(press("Gear 1", "044F:B660/3") && answer("Replace the old ones"));
+  CHECK(now() == "a:5 gear1:044F:B660/3");
+  CHECK(press("Gear 1", "044F:B660/4") && answer("Replace the old one"));
+  CHECK(now() == "a:5 gear1:044F:B660/4" && g.menu->status_text() == "Gear 1: button 4 on 044F:B660.");
+  // any action, not gears alone; X on the row takes all of them
+  CHECK(press("A", "7") && answer("Add it: any of them does it") && now() == "a:5 a:7 gear1:044F:B660/4");
+  CHECK(g.to("A"));
+  g.menu->nav(Nav::Clear);
+  put(now());
+  g.step(2);
+  CHECK(now() == "gear1:044F:B660/4" && g.menu->status_text() == "A has no button.");
+  // a name without a button: taken at once, also from another
+  CHECK(press("Gear 2", "044F:B660/4") && at() == "pane:Wheel buttons/Gear 2" && now() == "gear2:044F:B660/4");
+  CHECK(g.menu->status_text() == "Gear 2: button 4 on 044F:B660, taken from Gear 1.");
+  // on auto nothing is asked: what it gives is nobody's choice
+  g.input.setup.buttons_auto = true;
+  g.input.setup.buttons_map = "a:0 b:1";
+  g.step(2);
+  CHECK(press("A", "9") && at() == "pane:Wheel buttons/A" && now() == "b:1 a:9");
+  CHECK(Game::file() == before);   // written when the menu closes
+  g.menu->close();
+  CHECK(Game::file() == "[Wheel]\nbuttons = b:1 a:9\n");
+}
+
+// "Undo changes" while the question stands, and after an answer: an answer goes by what there is at that moment.
+static void test_undo_and_the_question() {
+  const std::string first = "a:5 gear1:0 gear2:1";
+  const auto run = [&](const std::string& before_question, const std::string& pressed, const std::string& answer, bool undo_first,
+                       const std::string& at_start) {
+    put_file("[Wheel]\nbuttons = " + at_start + "\n");
+    Game g;
+    const auto follow = [&g] {
+      const std::string now = g.model.get("wheel_buttons");
+      g.input.setup.buttons_auto = now == "auto";
+      g.input.setup.buttons_map = now == "auto" ? "a:0 b:1 gear1:12" : now;
+    };
+    rex::cvar::fake_values["wheel_buttons"] = at_start;
+    g.start();
+    follow();
+    CHECK(g.enter({"Wheel", "Pedals and buttons", "Wheel buttons"}));
+    if (!before_question.empty()) g.model.set("wheel_buttons", before_question);   // a change made before
+    follow();
+    g.step(2);
+    CHECK(g.wait_on("Gear 1"));
+    g.input.capture.status = Status::kDone;
+    g.input.capture.setting = pressed;
+    g.input.capture.index = std::atoi(pressed.c_str());
+    g.step(5);
+    if (undo_first) {
+      g.model.undo();
+      follow();
+    }
+    CHECK(g.to(answer));
+    g.menu->nav(Nav::Accept);
+    follow();
+    g.step(3);
+    if (!undo_first) g.model.undo();
+    return g.model.get("wheel_buttons");
+  };
+  // the change to A was undone while the question stood: it does not come back with the answer
+  CHECK(run("a:7 gear1:0 gear2:1", "2", "Add it: any of them does it", true, first) == "a:5 gear1:0 gear1:2 gear2:1");
+  CHECK(run("a:7 gear1:0 gear2:1", "2", "Replace the old one", true, first) == "a:5 gear2:1 gear1:2");
+  // the button that would go is gone already
+  CHECK(run("a:5 gear1:0 gear1:2 gear2:1", "2", "Take this button away", true, first) == first);
+  // undone back to auto, which is nobody's choice: nothing to add it to
+  CHECK(run("a:7 gear1:3", "2", "Add it: any of them does it", true, "auto") == "a:0 b:1 gear1:2");
+  // undone back to four: a fifth is not written
+  CHECK(run("gear1:0", "9", "Add it: any of them does it", true, "gear1:0 gear1:1 gear1:2 gear1:3") == "gear1:0 gear1:1 gear1:2 gear1:3");
+  // undo after an answer: as the menu opened with it
+  CHECK(run("", "2", "Add it: any of them does it", false, first) == first);
+}
+
 static void test_forces() {
   using Forces = std::vector<Force>;
   // however the page is left, the test that plays is stopped, once
@@ -276,6 +421,8 @@ int main() {
   test_told_at_setup();
   test_capture();
   test_buttons();
+  test_several_buttons();
+  test_undo_and_the_question();
   test_forces();
   std::remove(kPath);
   std::printf("%d checks, %d failed\n", g_checks, g_fails);

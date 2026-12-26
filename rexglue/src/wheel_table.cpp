@@ -227,27 +227,101 @@ WheelButtonPairs ParseWheelButtons(std::string_view text) {
   return pairs;
 }
 
-std::string WheelButtonOf(const WheelButtonPairs& pairs, std::string_view name) {
-  std::string value;
+std::vector<std::string> WheelButtonsOf(const WheelButtonPairs& pairs, std::string_view name) {
+  std::vector<std::string> values;
   for (const auto& [n, v] : pairs) {
-    if (n == name) value = v;
+    if (n != name || values.size() == kWheelButtonsEach) continue;
+    if (std::none_of(values.begin(), values.end(), [&](const std::string& had) { return Lower(had) == Lower(v); }))
+      values.push_back(v);
   }
-  return value;
+  return values;
 }
 
-std::string WithWheelButton(WheelButtonPairs pairs, const std::string& name, const std::string& value) {
-  std::erase_if(pairs, [&](const auto& p) { return p.first == name || (!value.empty() && Lower(p.second) == Lower(value)); });
-  if (!value.empty()) pairs.emplace_back(name, value);
+namespace {
+std::string TextOf(const WheelButtonPairs& pairs) {
   std::string text;
   for (const auto& [n, v] : pairs) text += (text.empty() ? "" : " ") + n + ":" + v;
   return text;
 }
+}  // namespace
 
-std::string WithoutWheelButton(const WheelHost& host, const WheelButtonPairs& pairs, const std::string& name) {
-  const std::string left = WithWheelButton(pairs, name, "");
-  const WheelButtonPairs rest = ParseWheelButtons(left);
-  const bool any = std::any_of(rest.begin(), rest.end(), [&](const auto& p) { return !ChangeOf(host.buttons, p.first).hidden; });
-  return any ? left : "auto";
+std::string WithWheelButton(WheelButtonPairs pairs, const std::string& name, const std::string& value, bool add) {
+  std::erase_if(pairs, [&](const auto& p) { return (p.first == name && !add) || Lower(p.second) == Lower(value); });
+  auto at = pairs.end();
+  if (add) {   // beside the name's others, for who reads the file
+    const auto last = std::find_if(pairs.rbegin(), pairs.rend(), [&](const auto& p) { return p.first == name; });
+    if (last != pairs.rend()) at = last.base();
+  }
+  pairs.emplace(at, name, value);
+  return TextOf(pairs);
+}
+
+std::string WithoutWheelButton(const WheelHost& host, WheelButtonPairs pairs, const std::string& name, const std::string& value) {
+  std::erase_if(pairs, [&](const auto& p) { return p.first == name && (value.empty() || Lower(p.second) == Lower(value)); });
+  const bool any = std::any_of(pairs.begin(), pairs.end(), [&](const auto& p) { return !ChangeOf(host.buttons, p.first).hidden; });
+  return any ? TextOf(pairs) : "auto";
+}
+
+std::string ButtonText(const std::string& value) {
+  const size_t slash = value.find('/');
+  return slash == std::string::npos ? "Button " + value
+                                    : "Button " + value.substr(slash + 1) + " on " + value.substr(0, slash);
+}
+
+std::string ButtonsText(const std::vector<std::string>& values, bool devices) {
+  if (values.size() == 1) return ButtonText(values.front());
+  const auto device = [](const std::string& v) { return v.substr(0, v.find('/') == std::string::npos ? 0 : v.find('/')); };
+  const bool one = std::all_of(values.begin(), values.end(),
+                               [&](const std::string& v) { return Lower(device(v)) == Lower(device(values.front())); });
+  std::string text = "Buttons ";
+  for (size_t i = 0; i < values.size(); ++i) {
+    const std::string& v = values[i];
+    text += i == 0 ? "" : i + 1 < values.size() ? ", " : " and ";
+    text += one || !devices || device(v).empty() ? v.substr(v.find('/') + 1) : ButtonText(v).substr(7);
+  }
+  return devices && one && !device(values.front()).empty() ? text + " on " + device(values.front()) : text;
+}
+
+std::string InSentence(std::string text) {
+  if (!text.empty()) text[0] = char(std::tolower(static_cast<unsigned char>(text[0])));
+  return text;
+}
+
+bool HasButton(const std::vector<std::string>& values, const std::string& value) {
+  return std::any_of(values.begin(), values.end(), [&](const std::string& v) { return Lower(v) == Lower(value); });
+}
+
+std::string WheelButtonLabel(const WheelHost& host, std::string_view name) {
+  for (const WheelButton& b : WheelButtonRows(host, false)) {
+    if (name == b.name) return b.label;
+  }
+  return "?";
+}
+
+// The row's text: its buttons, and which of them is held when there are several. The help has the devices when they do not fit.
+std::string ButtonsShown(const std::vector<std::string>& values, bool held, const std::string& held_pairs, std::string_view name) {
+  constexpr size_t kFits = 36;
+  if (values.size() < 2) return ButtonText(values.empty() ? "" : values.front()) + (held ? "   held" : "");
+  std::string which;
+  if (held) {
+    for (const std::string& v : WheelButtonsOf(ParseWheelButtons(held_pairs), name))
+      which += (which.empty() ? "" : ", ") + v.substr(v.find('/') + 1);
+    which = "   held: " + which;
+  }
+  const std::string whole = ButtonsText(values) + which;
+  return whole.size() <= kFits ? whole : ButtonsText(values, false) + which;
+}
+
+// A line written by hand can have one button on two gears.
+std::string AlsoOnALowerGear(const WheelHost& host, const WheelButtonPairs& pairs, const std::string& name) {
+  if (!name.starts_with("gear")) return "";
+  for (const std::string& value : WheelButtonsOf(pairs, name)) {
+    for (const auto& [n, v] : pairs) {
+      if (n.starts_with("gear") && n < name && Lower(v) == Lower(value))
+        return ButtonText(value) + " is on " + WheelButtonLabel(host, n) + " too, and the lower gear counts.";
+    }
+  }
+  return "";
 }
 
 }  // namespace pmenu::rexglue

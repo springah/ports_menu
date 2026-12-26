@@ -203,8 +203,11 @@ static void test_button_rows() {
 
 static void test_button_text() {
   const WheelButtonPairs pairs = ParseWheelButtons("A:0, b=1;x:1DD2:100C/3\tstray a:7 :9");
-  CHECK(pairs.size() == 5 && WheelButtonOf(pairs, "a") == "7" && WheelButtonOf(pairs, "b") == "1");
-  CHECK(WheelButtonOf(pairs, "x") == "1DD2:100C/3" && WheelButtonOf(pairs, "y").empty());
+  using Values = std::vector<std::string>;
+  CHECK(pairs.size() == 5 && WheelButtonsOf(pairs, "a") == Values({"0", "7"}) && WheelButtonsOf(pairs, "b") == Values{"1"});
+  CHECK(WheelButtonsOf(pairs, "x") == Values{"1DD2:100C/3"} && WheelButtonsOf(pairs, "y").empty());
+  CHECK(WheelButtonsOf(ParseWheelButtons("a:1DD2:100C/3 a:1dd2:100c/3 a:4"), "a") == Values({"1DD2:100C/3", "4"}));   // each once
+  CHECK(WheelButtonsOf(ParseWheelButtons("a:1 a:2 a:3 a:4 a:5"), "a") == Values({"1", "2", "3", "4"}));   // four count
   CHECK(ParseWheelButtons("").empty() && ParseWheelButtons("auto").empty());
 
   const WheelButtonPairs two = ParseWheelButtons("a:0 b:1 x:1DD2:100C/3");
@@ -212,15 +215,45 @@ static void test_button_text() {
   CHECK(WithWheelButton(two, "b", "5") == "a:0 x:1DD2:100C/3 b:5");
   CHECK(WithWheelButton(two, "b", "0") == "x:1DD2:100C/3 b:0");              // taken from a
   CHECK(WithWheelButton(two, "b", "1dd2:100c/3") == "a:0 b:1dd2:100c/3");   // the same button in small letters
-  CHECK(WithWheelButton(two, "b", "") == "a:0 x:1DD2:100C/3");
-  CHECK(WithWheelButton(ParseWheelButtons("a:0"), "a", "").empty());
+  // one more: beside the name's others, and taken from who had it, whose other button stays
+  CHECK(WithWheelButton(two, "a", "5", true) == "a:0 a:5 b:1 x:1DD2:100C/3");
+  CHECK(WithWheelButton(two, "a", "1", true) == "a:0 a:1 x:1DD2:100C/3");
+  CHECK(WithWheelButton(two, "y", "5", true) == "a:0 b:1 x:1DD2:100C/3 y:5");
+  const WheelButtonPairs many = ParseWheelButtons("a:0 a:5 b:1 b:6");
+  CHECK(WithWheelButton(many, "a", "6", true) == "a:0 a:5 a:6 b:1");
+  CHECK(WithWheelButton(many, "a", "7") == "b:1 b:6 a:7");   // all of a's go
 
   WheelHost host;
   CHECK(WithoutWheelButton(host, two, "b") == "a:0 x:1DD2:100C/3" && WithoutWheelButton(host, ParseWheelButtons("a:0"), "a") == "auto");
   CHECK(WithoutWheelButton(host, ParseWheelButtons("a:0 gear1:5"), "a") == "gear1:5");
+  CHECK(WithoutWheelButton(host, many, "a", "0") == "a:5 b:1 b:6" && WithoutWheelButton(host, many, "a") == "b:1 b:6");
+  CHECK(WithoutWheelButton(host, ParseWheelButtons("a:0"), "a", "0") == "auto");
   host.buttons["gear1"].hidden = true;   // nothing on the page has a button then
   CHECK(WithoutWheelButton(host, ParseWheelButtons("a:0 gear1:5"), "a") == "auto");
   CHECK(WithoutWheelButton(host, ParseWheelButtons("a:0 b:1 gear1:5"), "a") == "b:1 gear1:5");
+}
+
+static void test_button_words() {
+  using Values = std::vector<std::string>;
+  CHECK(ButtonsText({"5"}) == "Button 5" && ButtonsText({"044F:B660/0"}) == "Button 0 on 044F:B660");
+  CHECK(ButtonsText({"044F:B660/0", "044f:b660/2", "044F:B660/4"}) == "Buttons 0, 2 and 4 on 044F:B660");
+  CHECK(ButtonsText({"044F:B660/0", "9"}) == "Buttons 0 on 044F:B660 and 9" && ButtonsText({"044F:B660/0", "9"}, false) == "Buttons 0 and 9");
+  CHECK(ButtonsText({"0", "9"}) == "Buttons 0 and 9");
+  // a row: one button as it always was, several with the one that is held, the devices only where they fit
+  const Values one = {"044F:B660/0"}, two = {"044F:B660/0", "044F:B660/2"}, mixed = {"12", "044F:B660/11", "1DD2:100C/3", "13"};
+  CHECK(ButtonsShown(one, false, "", "gear1") == "Button 0 on 044F:B660");
+  CHECK(ButtonsShown(one, true, "gear1:044F:B660/0", "gear1") == "Button 0 on 044F:B660   held");
+  CHECK(ButtonsShown(two, false, "", "gear1") == "Buttons 0 and 2 on 044F:B660");
+  CHECK(ButtonsShown(two, true, "a:5 gear1:044F:B660/2", "gear1") == "Buttons 0 and 2   held: 2");
+  CHECK(ButtonsShown(two, true, "gear1:044F:B660/0 gear1:044F:B660/2", "gear1") == "Buttons 0 and 2   held: 0, 2");
+  CHECK(ButtonsShown(mixed, false, "", "a") == "Buttons 12, 11, 3 and 13");
+  // one button on two gears
+  WheelHost host;
+  host.buttons["gear1"].label = "First";
+  const WheelButtonPairs pairs = ParseWheelButtons("a:5 b:5 gear1:044F:B660/0 gear2:044f:b660/0 gear2:7 gear3:8");
+  CHECK(AlsoOnALowerGear(host, pairs, "gear2") == "Button 0 on 044f:b660 is on First too, and the lower gear counts.");
+  CHECK(AlsoOnALowerGear(host, pairs, "gear1").empty() && AlsoOnALowerGear(host, pairs, "gear3").empty());
+  CHECK(AlsoOnALowerGear(host, pairs, "b").empty());   // only gears shut each other out
 }
 
 int main() {
@@ -231,6 +264,7 @@ int main() {
   test_spring_test();
   test_button_rows();
   test_button_text();
+  test_button_words();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
 }
