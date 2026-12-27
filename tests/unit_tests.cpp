@@ -1812,6 +1812,97 @@ static void test_notice_text_level() {
   CHECK(higher >= 24);
 }
 
+// The status line by the buttons and the hint line under them, read back from the letters that are drawn: nothing past the
+// window's edge, the end of a long sentence still there, and a clear gap before the footer text.
+static void test_foot_fits() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  struct Line {
+    std::string text;   // without its spaces: they are not drawn
+    float left = 1e9f, right = -1e9f;
+  };
+  const std::string name = std::string(116, 'N') + ".mp3";   // a file name of 120 letters
+  const std::string full = "Achoose|Bback|LB/RBpage|F4,Start+BackorL3+R3closes", footer = "v10.20.30";
+  int whole = 0, shortened = 0, kept = 0, cut = 0;
+  for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(720, 1280)})
+    for (const float at_720 : {18.0f, 20.0f, 22.0f, 27.0f})
+      for (const bool clears : {false, true})
+        for (const std::string& status : {std::string("Installed."), "Import: " + name + ", from the next start.", name}) {
+          const float scale = layout_scale(display), size = std::floor(at_720 * scale);
+          Menu menu(m, nullptr, Hooks());
+          menu.footer_text = footer;
+          menu.add_category("One", [&] { return std::vector<Row>{Row::setting(clears ? "k" : "t")}; });
+          menu.open();
+          menu.nav(Nav::Right);
+          ImGuiIO& io = ImGui::GetIO();
+          io.DisplaySize = display;
+          io.DeltaTime = 1.0f / 60.0f;
+          Line good, hint, version;
+          for (int frame = 0; frame < 2; ++frame) {
+            menu.status(status, false);
+            ImGui::NewFrame();
+            ImGui::PushFont(nullptr, size);
+            Frame f;
+            f.display = display;
+            menu.draw(f);
+            if (frame == 1) {   // the letters, by the place of their pictures in the font's texture
+              const ImGuiWindow* w = nullptr;
+              for (const ImGuiWindow* each : ImGui::GetCurrentContext()->Windows)
+                if (std::strcmp(each->Name, "Settings###ports_menu") == 0) w = each;
+              CHECK(w != nullptr);
+              if (!w) return;
+              const float edge = w->Pos.x + w->Size.x - w->WindowPadding.x, footer_w = ImGui::CalcTextSize(footer.c_str()).x;
+              ImFontBaked* baked = ImGui::GetFontBaked();
+              for (const ImDrawVert& v : w->DrawList->VtxBuffer) {
+                const bool is_good = v.col == ImGui::GetColorU32(menu.theme().good);
+                if (!is_good && v.col != ImGui::GetColorU32(menu.theme().dim)) continue;
+                for (int c = '!'; c <= '~'; ++c) {
+                  const ImFontGlyph* g = baked->FindGlyph((ImWchar)c);
+                  if (v.uv.x != g->U0 || v.uv.y != g->V0) continue;
+                  Line& line = is_good ? good : v.pos.x >= edge - footer_w - 1.0f && (hint.text.empty() || v.pos.x > hint.right + 20.0f * scale) ? version : hint;
+                  line.text += char(c);
+                  line.left = std::min(line.left, v.pos.x);
+                  line.right = std::max(line.right, v.pos.x + (g->X1 - g->X0) * size / baked->Size);
+                  break;
+                }
+              }
+              CHECK(good.right <= edge + 1.0f && hint.right <= edge + 1.0f && version.right <= edge + 1.0f);
+            }
+            ImGui::PopFont();
+            ImGui::Render();
+          }
+          // the status line
+          std::string want;
+          for (const char c : status)
+            if (c != ' ') want += c;
+          if (good.text == want) {
+            ++kept;
+          } else {
+            ++cut;
+            const size_t dots = good.text.find("...");
+            CHECK(status.size() > 100 && dots != std::string::npos && dots >= 3);
+            const std::string tail = dots == std::string::npos ? std::string() : good.text.substr(dots + 3);
+            CHECK(want.compare(0, dots, good.text, 0, dots) == 0);
+            CHECK(tail.size() < want.size() && want.compare(want.size() - tail.size(), tail.size(), tail) == 0);
+            CHECK(tail.size() >= (display.y > display.x ? 6u : 13u));   // "the next start."
+          }
+          // the hints and the version
+          CHECK(hint.text.compare(0, 12, "AchooseBback") == 0);
+          CHECK((hint.text.find("Xclear") != std::string::npos) == clears);
+          std::string all;
+          for (const char c : full) {
+            if (c == '|') continue;
+            all += c;
+            if (all == "AchooseBback" && clears) all += "Xclear";
+          }
+          if (hint.text == all) ++whole;
+          else ++shortened;
+          CHECK(version.text == footer || display.y > display.x);
+          if (!version.text.empty()) CHECK(version.left - hint.right >= 20.0f * scale);
+        }
+  CHECK(whole > 0 && shortened > 0 && kept > 0 && cut > 0);
+}
+
 // Setting::waits: the star follows the host's answer, apply runs both ways.
 static void test_waits() {
   std::string applied;
@@ -2559,6 +2650,7 @@ int main() {
   test_notice_places();
   test_notice_picture_fades();
   test_notice_text_level();
+  test_foot_fits();
   test_layout_scale();
   test_waits();
   test_settle();

@@ -91,5 +91,18 @@ size 800 1280
 shot p800_display
 size 1080 1920
 shot p1080_display
+# the foot of the window: a long sentence by the buttons keeps its end, and the hints keep clear of the version
+size 1280 720
+nav rb 2
+nav down 2
+status "Import: A made-up song with a long name, as some files have it, with the band, the record, the year and all the rest of it 01.mp3, from the next start."
+shot foot_long_status
+text-size largest
+shot foot_long_status_largest
+status "Installed. It runs from the next start."
+shot foot_largest
+size 720 1280
+shot foot_largest_on_end
+text-size normal
 close
 expect log-count "host told: on screen: Award unlocked" 2

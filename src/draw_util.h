@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -69,6 +70,30 @@ inline void text_in(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 c, const char* s, 
   ImGui::PushStyleColor(ImGuiCol_Text, c);
   ImGui::RenderTextEllipsis(dl, ImVec2(a.x, y), ImVec2(b.x, y + fs), b.x, s, nullptr, &sz);
   ImGui::PopStyleColor();
+}
+// A sentence made to fit `room`: "..." in place of its middle, for its end often says what matters ("from the next start") and
+// what makes it long is a name in the middle of it. The end gets a little more than the beginning.
+inline std::string middle_out(const std::string& s, float room) {
+  const auto width = [&s](size_t from, size_t to) { return ImGui::CalcTextSize(s.c_str() + from, s.c_str() + to).x; };
+  if (width(0, s.size()) <= room) return s;
+  const float letters = room - ImGui::CalcTextSize("...").x;
+  if (letters < 0.0f) return std::string();
+  const auto inside = [&s](size_t i) { return i < s.size() && (s[i] & 0xC0) == 0x80; };   // in the middle of a UTF-8 letter
+  size_t tail = s.size(), head = 0;
+  for (size_t i = tail; i > 0;) {
+    do --i; while (i > 0 && inside(i));
+    if (width(i, s.size()) > letters * 0.6f) break;
+    tail = i;
+  }
+  while (tail < s.size() && s[tail] == ' ') ++tail;
+  const float left = letters - width(tail, s.size());
+  for (size_t i = 0; i < tail;) {
+    do ++i; while (inside(i));
+    if (width(0, i) > left) break;
+    head = i;
+  }
+  while (head > 0 && s[head - 1] == ' ') --head;
+  return s.substr(0, head) + "..." + s.substr(tail);
 }
 // The pad cursor's outline around a rectangle.
 inline void cursor_outline(ImDrawList* dl, ImVec2 a, ImVec2 b, const Theme& t, float s) {

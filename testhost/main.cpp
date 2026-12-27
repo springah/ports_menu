@@ -232,7 +232,10 @@ struct Runner {
       host->light_theme = arg(1) == "light";
       host->build_menu();
       frames(1);
-    } else if (c == "text-size") {   // text-size normal|largest: the size of all text
+    } else if (c == "status") {   // status <text>: what a host says by the buttons
+      host->menu->status(arg(1), false);
+      frames(1);
+    } else if (c == "text-size") {  // text-size normal|largest: the size of all text
       host->largest_text = arg(1) == "largest";
       frames(2);
     } else if (c == "rule") {

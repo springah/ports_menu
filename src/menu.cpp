@@ -849,19 +849,33 @@ void Menu::draw_menu(const Frame& f) {
   if (!status_.empty()) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(status_error_ ? t.bad : t.good, "%s", status_.c_str());
+    const std::string shown = detail::middle_out(status_, ImGui::GetContentRegionAvail().x);
+    ImGui::TextColored(status_error_ ? t.bad : t.good, "%s", shown.c_str());
   }
   {
     const Page* page = zone_ == Zone::Pane ? current_page() : nullptr;
     const std::string clears = page ? page->clear_word(*this) : std::string();
-    std::string hint = "A choose   B back   " + (clears.empty() ? "" : "X " + clears + "   ") + "LB / RB page   " + shortcut_words() + " closes";
+    const std::string keys = "A choose   B back" + (clears.empty() ? "" : "   X " + clears), pages = "   LB / RB page";
+    const Shortcut& sc = shortcut();
+    const std::string one_chord = std::string(ImGui::GetKeyName(sc.key)) + (sc.start_back ? " or Start+Back" : sc.stick_clicks ? " or L3+R3" : "");
+    // where the line is too short for all of it, what is needed least goes first: the second pad shortcut, the pages, the
+    // shortcut (B gets out as well)
+    const std::string hints[] = {keys + pages + "   " + shortcut_words() + " closes", keys + pages + "   " + one_chord + " closes",
+                                 keys + "   " + one_chord + " closes", keys};
+    const float line_w = ImGui::GetContentRegionAvail().x, fw = ImGui::CalcTextSize(footer_text.c_str()).x;
+    const auto pick = [&](float beside) {   // the first that leaves this much beside it
+      return std::find_if(std::begin(hints), std::end(hints), [&](const std::string& h) { return ImGui::CalcTextSize(h.c_str()).x + beside <= line_w; });
+    };
+    const float beside = footer_text.empty() ? 0.0f : fw + 24.0f * s;
+    const std::string* hint = pick(beside);
+    // the footer text is left out where not even the shortest fits beside it; on end already before a hint is shortened
+    const bool room = hint == std::begin(hints) || (hint != std::end(hints) && end <= 0.0f);
+    if (!room) hint = pick(0.0f);
+    if (hint == std::end(hints)) --hint;
     ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
-    ImGui::TextUnformatted(hint.c_str());
-    const float fw = ImGui::CalcTextSize(footer_text.c_str()).x;
-    // on end the hint may need the whole line: the footer text is left out then
-    const bool room = end <= 0.0f || ImGui::GetItemRectSize().x + t.item_spacing.x * s + fw <= ImGui::GetContentRegionAvail().x;
+    ImGui::TextUnformatted(hint->c_str());
     if (!footer_text.empty() && room) {
-      ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowWidth() - t.window_padding.x * s - fw));
+      ImGui::SameLine(ImGui::GetWindowWidth() - t.window_padding.x * s - fw);
       ImGui::TextUnformatted(footer_text.c_str());
     }
     ImGui::PopStyleColor();

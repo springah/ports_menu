@@ -226,7 +226,8 @@ Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|
 default is off, the stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
 "Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
 the window mode has it, a script starts without), `theme light|default` (builds it again with a
-host's own colours, or the library's), `text-size normal|largest`, `mark` (remembers the tick and the settings file),
+host's own colours, or the library's), `text-size normal|largest`, `status <text>`,
+`mark` (remembers the tick and the settings file),
 `shot <name>`, and `expect` (open, paused, owns, quit, value, shown, applied, focus, waiting, status, ticks-same,
 ticks-moved, game-input, ini, file-has, file-same, log, log-count).
 
