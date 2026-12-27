@@ -473,10 +473,14 @@ struct TestVisit {
       return;
     }
     input->WheelFFTest(kUser, kind);
+    if (!input->GetWheelFFTestInfo(kUser, &ff) || !ff.playing) return;   // refused
+    left = left || kind == WheelFFTestKind::kPushLeft;
+    right = right || kind == WheelFFTestKind::kPushRight;
   }
 
   WheelPtr w;
   std::optional<WheelFFTestKind> pressed;   // the last one on this visit
+  bool left = false, right = false;         // this push was played on it
 };
 
 // Of the effect types the wheel names, those the game wants named.
@@ -567,6 +571,9 @@ std::vector<Row> TestRows(const std::shared_ptr<TestVisit>& visit) {
     tone = Tone::Marker;
   }
   rows.push_back(Row::text("Result", [result] { return result; }, tone));
+  if (wheel && !ff.playing && w->host.after_pushes && (visit->left || visit->right)) {
+    for (Row& row : w->host.after_pushes(visit->left, visit->right)) rows.push_back(std::move(row));
+  }
   return rows;
 }
 

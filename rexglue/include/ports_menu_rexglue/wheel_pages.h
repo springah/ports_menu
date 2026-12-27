@@ -29,8 +29,8 @@
 // All three calls get the same WheelHost, filled in before the first. Each keeps a copy. What it leaves alone is as the pages
 // have it: the pages' titles, the order, the axis rows, the ranges of the sliders and the messages are the same for every game.
 //
-// `input` and `more_rows` are called at every picture while a page is up, on the thread that draws, inside the menu's own turn:
-// they must be quick, must not open or close the menu, and what they use must live as long as the menu does.
+// `input`, `more_rows` and `after_pushes` are called at every picture while a page is up, on the thread that draws, inside the
+// menu's own turn: they must be quick, must not open or close the menu, and what they use must live as long as the menu does.
 #pragma once
 
 #ifndef PMENU_REXGLUE_WHEEL
@@ -86,6 +86,9 @@ struct WheelHost {
   bool forces = true;                       // false: no force settings and no "Test the forces"
   std::vector<std::string> effects_used;    // of the effect types a wheel offers, those to name ("spring"); empty = all
   std::function<std::vector<Row>()> more_rows;   // the game's own rows, at the end of the first page
+  // The game's own rows at the end of "Test the forces", under Result, once a push was played on this visit to the page and none
+  // plays now: which ones were. For a question to the player, who has just felt it.
+  std::function<std::vector<Row>(bool left, bool right)> after_pushes;
 
   // For a game whose ini file may still have the SDK's own lines above the first section ("wheel_rotation = 900"): sets
   // HostSetting::old_top_line for every setting here.

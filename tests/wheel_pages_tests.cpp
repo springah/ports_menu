@@ -414,6 +414,48 @@ static void test_forces() {
   Game g(host);
   g.start();
   CHECK(g.enter({"Wheel", "Test the forces"}) && g.menu->focus_description().ends_with("/Push left"));
+
+  // the game's own rows: once a push has played on this visit and none plays now
+  WheelHost asks;
+  std::string told;
+  asks.after_pushes = [&told](bool left, bool right) {
+    told = std::string(left ? "left " : "") + (right ? "right" : "");
+    return std::vector<Row>{Row::action("Did it turn?", "Answer", [] {})};
+  };
+  Game q(asks);
+  q.start();
+  CHECK(q.enter({"Wheel", "Test the forces"}) && told.empty() && !q.to("Did it turn?"));
+  CHECK(q.to("Centring spring"));
+  q.menu->nav(Nav::Accept);
+  q.step();
+  q.input.forces.playing = false;
+  q.step();
+  CHECK(!q.to("Did it turn?") && told.empty());   // the spring asks nothing
+  CHECK(q.to("Push left"));
+  q.menu->nav(Nav::Accept);
+  q.step();
+  q.step();
+  CHECK(!q.to("Did it turn?") && told.empty());   // it plays still
+  q.input.forces.playing = false;
+  q.step();
+  q.step();
+  CHECK(q.to("Did it turn?") && told == "left " && q.to("Push right"));
+  q.menu->nav(Nav::Accept);
+  q.step();
+  q.step();
+  q.input.forces.playing = false;
+  q.step();
+  q.step();
+  CHECK(q.to("Did it turn?") && told == "left right");
+  // another visit begins afresh
+  q.menu->nav(Nav::Back);
+  q.step();
+  told.clear();
+  CHECK(q.to("Test the forces"));
+  q.menu->nav(Nav::Accept);
+  q.step();
+  q.step();
+  CHECK(told.empty() && !q.to("Did it turn?"));
 }
 
 int main() {
