@@ -398,6 +398,8 @@ class Page {
   // What Nav::Clear does where the cursor is, in a word for the hint line; empty = nothing.
   virtual std::string clear_word(const Menu&) const { return std::string(); }
   virtual bool can_take_cursor(const Menu&) const { return true; }
+  // Pushed as a sub page it needs no "Back" for the mouse in its head line: it has a button of its own for that.
+  virtual bool has_own_way_back() const { return false; }
   virtual void draw(Menu& menu, const PaneContext& ctx) = 0;
   // Where the cursor is, in words (tests and logs).
   virtual std::string describe() const { return title(); }
@@ -407,6 +409,9 @@ class Page {
 // every frame, so a page can change as its state does.
 // The help area under the rows is as high as the longest help on the page needs, from two lines to six (what is longer
 // is cut off): it depends on the page's rows, not on the cursor, so the rows stay where they are as the cursor moves.
+// The row of a Choice setting opens a list of all its choices (A, Enter, or a click on the value), over the rows by it: Up and
+// Down go through it, A or a click takes one, B, the right mouse button or a click beside it leaves the value as it was. Nothing
+// is set, applied or saved before one is taken. Left and Right on the row step through the choices without the list.
 class RowsPage final : public Page {
  public:
   RowsPage(std::string title, std::function<std::vector<Row>()> rows);
@@ -417,9 +422,16 @@ class RowsPage final : public Page {
   bool can_take_cursor(const Menu& menu) const override;
   void draw(Menu& menu, const PaneContext& ctx) override;
   std::string describe() const override;
+  void on_leave(Menu& menu) override;
   int cursor() const { return cursor_; }
+  bool list_open() const { return !list_of_.empty(); }
 
  private:
+  void open_list(Menu& menu, const std::string& setting_id);
+  void take_choice(Menu& menu, int i);
+  bool list_nav(Menu& menu, Nav n);
+  // The open list, over the rows: `a` and `b` are the corners of the row's value, `top` where the rows begin.
+  void draw_list(Menu& menu, const PaneContext& ctx, ImVec2 a, ImVec2 b, float top);
   bool focusable(const Menu& menu, const Row& r) const;
   bool activate(Menu& menu, const Row& r, int dir);
   static std::string row_key(const Row& r);
@@ -432,6 +444,11 @@ class RowsPage final : public Page {
   int cursor_ = -1;
   std::string cursor_key_;
   bool scroll_to_cursor_ = false;
+  std::string list_of_;              // the setting whose choices are open; empty = no list. Its row has the cursor
+  int list_cursor_ = 0;
+  bool scroll_list_ = false, center_list_ = false;
+  ImVec2 list_a_, list_b_;           // where the list was drawn last
+  bool list_click_ = false;          // the mouse button went down for the list and is still down: no row's
 };
 
 // A page that asks: a title, a few lines of text, and one to three buttons under it, the cursor on the safe one ("Are you
@@ -452,6 +469,11 @@ class AskPage final : public Page {
   void on_show(Menu& menu) override;
   void enter(Menu& menu, bool from_below) override;
   bool can_take_cursor(const Menu&) const override { return !buttons_.empty(); }
+  bool has_own_way_back() const override {   // every button that does not stay closes the page
+    for (const AskButton& b : buttons_)
+      if (!b.stays) return true;
+    return false;
+  }
   bool nav(Menu& menu, Nav n) override;
   void draw(Menu& menu, const PaneContext& ctx) override;
   std::string describe() const override;
@@ -671,6 +693,8 @@ class Menu {
   float scale() const { return scale_; }
   // Called by pages: the cursor leaves the page for the list (Left / Back) or the buttons (Down at the bottom).
   void leave_pane(Nav why);
+  // Called by pages: the cursor is in the page from here on, where the page has put it (after a click that opens a list).
+  void take_cursor();
 
  private:
   struct Entry {
@@ -699,6 +723,7 @@ class Menu {
   void leave_page();
   void select_entry(int i, bool keep_zone);
   void enter_pane(bool from_below);
+  void back_by_mouse();
   void ask();
   bool unseen() const;
   void quit_held();

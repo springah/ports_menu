@@ -317,6 +317,16 @@ void Menu::enter_pane(bool from_below) {
   p->enter(*this, from_below);
 }
 
+void Menu::take_cursor() {
+  if (open_) zone_ = Zone::Pane;
+}
+
+void Menu::back_by_mouse() {
+  Page* const p = current_page();
+  if (p && p->nav(*this, Nav::Back)) return;
+  if (p && !entries_[entry_].stack.empty()) pop();
+}
+
 void Menu::leave_pane(Nav why) {
   if (why == Nav::Down) {
     zone_ = Zone::Buttons;
@@ -766,6 +776,11 @@ void Menu::draw_menu(const Frame& f) {
                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                    ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   ImDrawList* dl = ImGui::GetWindowDrawList();
+  // the right mouse button goes one step back inside an entry, as B does; from its first page it goes nowhere
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+    if (capturing()) cancel_capture();
+    else back_by_mouse();
+  }
   const float line = ImGui::GetTextLineHeightWithSpacing();
   const float footer = ImGui::GetFrameHeightWithSpacing() + line + t.item_spacing.y * s * 2.0f;
   const float row_h = t.row_height * s;
@@ -790,6 +805,11 @@ void Menu::draw_menu(const Frame& f) {
       ImGui::InvisibleButton("##entry", ImVec2(ew, row_h));
       if (ImGui::IsItemClicked()) {
         cancel_capture();
+        if (i == entry_ && e.type == Entry::Type::Page && !e.stack.empty()) {   // the one it is in: back to its first page
+          leave_page();
+          drop_sub_pages(e);
+          show_page();
+        }
         select_entry(i, false);
         zone_ = Zone::List;
         if (e.type == Entry::Type::Action) nav(Nav::Accept);
@@ -810,9 +830,32 @@ void Menu::draw_menu(const Frame& f) {
 
   // the pane
   ImGui::BeginChild("##pane", ImVec2(0.0f, -footer), ImGuiChildFlags_None, ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoScrollbar);
+  // a sub page has the mouse's way back in its head line
+  const auto has_way_back = [this] { return current_page() && !entries_[entry_].stack.empty() && !current_page()->has_own_way_back(); };
+  float back_w = 0.0f;
+  if (has_way_back()) {
+    const char* const words = "<  Back";
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const ImVec2 size(ImGui::CalcTextSize(words).x + 20.0f * s, ImGui::GetFontSize() + 2.0f * ImGui::GetStyle().SeparatorTextPadding.y);
+    ImGui::InvisibleButton("##back", size);
+    if (ImGui::IsItemClicked()) {
+      cancel_capture();
+      pop();
+    }
+    ImGui::SetCursorScreenPos(at);
+    if (has_way_back()) {
+      const ImVec2 to(at.x + size.x, at.y + size.y);
+      ImDrawList* pdl = ImGui::GetWindowDrawList();
+      pdl->AddRectFilled(at, to, col(ImGui::IsItemHovered() ? t.frame_hot : t.frame_bg), t.frame_rounding * s);
+      detail::text_in(pdl, at, to, col(t.text), words, 0.5f);
+      back_w = size.x + 4.0f * s;
+    }
+  }
   if (Page* p = current_page()) {
     std::string crumb = entry_label();
     for (auto& sub : entries_[entry_].stack) crumb += "  >  " + sub->title();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + back_w);
+    crumb = detail::middle_out(crumb, ImGui::GetContentRegionAvail().x - 2.0f * ImGui::GetStyle().SeparatorTextPadding.x);   // the end says where one is
     ImGui::SeparatorText(crumb.c_str());
     PaneContext ctx;
     ctx.scale = s;

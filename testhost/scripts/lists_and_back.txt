@@ -1,0 +1,64 @@
+# The list of a row's choices, and the mouse's way back out of a sub page.
+size 1280 800
+open
+nav right
+expect focus pane:Display/window_size
+nav a
+expect focus pane:Display/window_size/list
+shot list
+nav down 2
+shot list_further_down
+nav b
+expect value window_size 1280x800
+expect open yes
+nav down 2
+nav a
+shot list_with_long_words
+nav down
+nav a
+expect value vsync on
+expect ini display vsync auto
+nav down 3
+nav a
+expect focus pane:Display/renderer/list
+shot list_of_two
+nav b
+# near the foot of the page it opens upwards
+nav rb 5
+expect focus pane:Debug/log_level
+nav down 6
+expect focus pane:Debug/notice_position
+nav a
+shot list_lower_down
+nav down
+nav a
+expect applied notice_position top_left
+wait 5
+# two sub pages deep on the Extra entry, and back by the mouse
+extras on
+open-at Extra
+nav down 3
+nav a
+nav down
+nav a
+expect focus "pane:Another page/Nothing"
+shot way_back
+click 440 95
+expect focus "pane:Something that runs/Another page"
+click 800 300 right
+expect focus "pane:Extra/Something that runs"
+click 800 300 right
+expect focus "pane:Extra/Something that runs"
+expect open yes
+# the largest text, and a window on end
+text-size largest
+open-at Display
+nav up 9
+nav down 2
+nav a
+shot list_largest
+nav b
+size 720 1280
+nav a
+shot list_on_end
+close

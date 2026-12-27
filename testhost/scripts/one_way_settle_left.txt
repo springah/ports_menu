@@ -16,7 +16,7 @@ nav a
 expect applied device true
 shot switch_waits
 nav down
-nav a
+nav right
 nav up
 # four steps on the way, one value applied: the one that stood
 nav down

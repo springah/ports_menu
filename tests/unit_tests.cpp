@@ -1903,6 +1903,309 @@ static void test_foot_fits() {
   CHECK(whole > 0 && shortened > 0 && kept > 0 && cut > 0);
 }
 
+// One press of a mouse button.
+static void click_at(Menu& menu, float x, float y, int button = 0, ImVec2 display = ImVec2(1280, 720)) {
+  ImGuiIO& io = ImGui::GetIO();
+  io.AddMousePosEvent(x, y);
+  draw_frame(menu, 0.0, display);
+  draw_frame(menu, 0.0, display);
+  io.AddMouseButtonEvent(button, true);
+  draw_frame(menu, 0.0, display);
+  io.AddMouseButtonEvent(button, false);
+  draw_frame(menu, 0.0, display);
+  draw_frame(menu, 0.0, display);
+}
+
+// The list of a Choice row's values: by the pad and the keys, by the mouse, and that nothing changes before one is taken.
+static void test_choice_list() {
+  std::map<std::string, std::string> file;
+  std::vector<std::string> applied;
+  Model m;
+  m.add({"t", "Toggle", "", Kind::Toggle, "false", {}, 0, 0, 1, "", When::Now, "s", "t", nullptr});
+  m.add({"c", "Choice", "", Kind::Choice, "b", {{"a", "A"}, {"b", "B"}, {"c", "C"}, {"d", "D"}}, 0, 0, 1, "", When::Now, "s", "c",
+         [&](const std::string& v) { applied.push_back(v); }});
+  m.add({"one", "Single", "", Kind::Choice, "x", {{"x", "X"}}, 0, 0, 1, "", When::Now, "s", "one", nullptr});
+  m.add({"n", "Slider", "", Kind::Slider, "50", {}, 0, 100, 5, "", When::Now, "s", "n", nullptr});
+  std::vector<Choice> many;
+  for (int i = 1; i <= 60; ++i) many.push_back({std::to_string(i), "Number " + std::to_string(i)});
+  m.add({"many", "Many", "", Kind::Choice, "40", many, 0, 0, 1, "", When::Now, "s", "many", nullptr});
+  int writes = 0;
+  CallbackStore store(nullptr, [&](const std::vector<Change>& items, std::string*) {
+    ++writes;
+    for (const Change& i : items) file[i.key] = i.value;
+    return true;
+  });
+  Menu menu(m, &store, Hooks());
+  bool enabled = true;
+  menu.add_category("One", [&] {
+    std::vector<Row> rows{Row::setting("t"), Row::setting("c"), Row::setting("one"), Row::setting("n"), Row::setting("many")};
+    rows[1].enabled = [&] { return enabled; };
+    return rows;
+  });
+  menu.add_category("Two", [] { return std::vector<Row>{Row::setting("t")}; });
+  auto at = [&](const char* where) { return menu.focus_description() == where; };
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
+
+  // the pad and the keys as they arrive
+  RawInput in;
+  in.pads[0].connected = true;
+  std::vector<ImGuiKey> down;
+  in.key_down = [&](ImGuiKey k) { return std::find(down.begin(), down.end(), k) != down.end(); };
+  auto step = [&](int frames) {
+    for (int i = 0; i < frames; ++i) {
+      menu.update_input(in, 1.0f / 60.0f);
+      draw_frame(menu);
+    }
+  };
+  auto press = [&](bool Pad::*button) {
+    in.pads[0].*button = true;
+    step(2);
+    in.pads[0].*button = false;
+    step(2);
+  };
+  auto key = [&](ImGuiKey k) {
+    down = {k};
+    step(2);
+    down.clear();
+    step(2);
+  };
+  menu.open();
+  step(1);
+  press(&Pad::a);
+  press(&Pad::down);
+  CHECK(at("pane:One/c"));
+  in.pads[0].a = true;   // held: the list opens and nothing is taken
+  step(90);
+  CHECK(at("pane:One/c/list") && m.get("c") == "b" && drawn_window("##choices") != nullptr);
+  in.pads[0].a = false;
+  step(2);
+  press(&Pad::down);
+  press(&Pad::left);     // these two do not go past the list
+  press(&Pad::right);
+  CHECK(at("pane:One/c/list") && m.get("c") == "b" && applied.empty() && !m.unsaved());
+  press(&Pad::a);
+  CHECK(at("pane:One/c") && m.get("c") == "c" && applied == std::vector<std::string>{"c"} && drawn_window("##choices") == nullptr);
+  CHECK(writes == 0 && m.unsaved());
+  press(&Pad::a);        // B: as it was, and the menu still open on the row
+  press(&Pad::down);
+  press(&Pad::b);
+  CHECK(at("pane:One/c") && m.get("c") == "c" && menu.is_open());
+  key(ImGuiKey_Enter);
+  in.pads[0].up = true;  // a held direction goes on to the end and stays there
+  step(120);
+  in.pads[0].up = false;
+  step(2);
+  key(ImGuiKey_Escape);
+  CHECK(at("pane:One/c") && m.get("c") == "c" && menu.is_open());
+  key(ImGuiKey_Enter);
+  key(ImGuiKey_DownArrow);
+  key(ImGuiKey_DownArrow);
+  key(ImGuiKey_DownArrow);
+  CHECK(at("pane:One/c/list"));   // never on to the next row or the buttons
+  key(ImGuiKey_Enter);
+  CHECK(m.get("c") == "d" && applied.size() == 2);
+  key(ImGuiKey_Enter);   // the one in force taken again: nothing happens
+  key(ImGuiKey_Enter);
+  CHECK(at("pane:One/c") && applied.size() == 2);
+  press(&Pad::left);     // stepping is as it was
+  CHECK(m.get("c") == "c");
+  press(&Pad::right);
+  press(&Pad::right);
+  CHECK(m.get("c") == "d" && applied.size() == 4);
+  press(&Pad::down);     // one value: nothing to open
+  press(&Pad::a);
+  CHECK(at("pane:One/one"));
+  press(&Pad::up);
+
+  // whatever takes the player elsewhere closes it, and takes nothing
+  const auto open_c = [&] {
+    menu.open_at("One");
+    menu.nav(Nav::Up);
+    menu.nav(Nav::Up);
+    menu.nav(Nav::Up);
+    menu.nav(Nav::Up);
+    menu.nav(Nav::Down);
+    menu.nav(Nav::Accept);
+    menu.nav(Nav::Up);
+    CHECK(at("pane:One/c/list"));
+  };
+  open_c();
+  press(&Pad::rb);
+  CHECK(at("pane:Two/t"));
+  press(&Pad::lb);
+  CHECK(at("pane:One/c"));
+  open_c();
+  key(shortcut().key);
+  CHECK(!menu.is_open() && writes == 1 && file["c"] == "d");
+  menu.open();
+  menu.nav(Nav::Right);
+  CHECK(at("pane:One/c"));
+  open_c();
+  menu.open_at("Two");
+  menu.open_at("One");
+  CHECK(at("pane:One/c"));
+  open_c();
+  enabled = false;
+  step(2);
+  CHECK(drawn_window("##choices") == nullptr && menu.focus_description().find("/list") == std::string::npos);
+  enabled = true;
+  CHECK(m.get("c") == "d" && applied.size() == 4);
+
+  // the mouse: a click on the value opens it, one on a choice takes it, one beside it only closes it
+  menu.close();
+  menu.open();
+  step(2);
+  const ImGuiWindow* rows = drawn_window("##rows");
+  CHECK(rows != nullptr);
+  if (!rows) return;
+  const float value_x = rows->Pos.x + rows->Size.x - 100.0f, label_x = rows->Pos.x + 40.0f;
+  auto row_y = [&](int i) { return drawn_window("##rows")->Pos.y + 15.0f + 42.0f * float(i); };
+  auto choice_y = [&](int i) { return drawn_window("##choices")->Pos.y + 4.0f + 15.0f + 32.0f * float(i); };
+  click_at(menu, value_x, row_y(1));
+  CHECK(at("pane:One/c/list"));
+  click_at(menu, value_x, choice_y(0));
+  CHECK(at("pane:One/c") && m.get("c") == "a" && applied.size() == 5);
+  click_at(menu, value_x, row_y(1));
+  click_at(menu, label_x, row_y(0));       // on a switch: only the list hears of it
+  CHECK(at("pane:One/c") && m.get("t") == "false");
+  click_at(menu, value_x, row_y(1));
+  ImGuiIO& io = ImGui::GetIO();            // pressed on the slider and dragged along it: the same
+  io.AddMousePosEvent(label_x, row_y(3));
+  draw_frame(menu);
+  io.AddMouseButtonEvent(0, true);
+  draw_frame(menu);
+  io.AddMousePosEvent(value_x + 60.0f, row_y(3));
+  draw_frame(menu);
+  draw_frame(menu);
+  io.AddMouseButtonEvent(0, false);
+  draw_frame(menu);
+  CHECK(m.get("n") == "50" && at("pane:One/c"));
+  click_at(menu, value_x, row_y(1));
+  click_at(menu, value_x, row_y(1));       // on its own row again
+  CHECK(at("pane:One/c") && m.get("c") == "a");
+  click_at(menu, value_x, row_y(1));
+  click_at(menu, value_x, choice_y(2), 1);   // the right button
+  CHECK(at("pane:One/c") && m.get("c") == "a" && menu.is_open());
+  click_at(menu, value_x, row_y(1));
+  key(ImGuiKey_Escape);                    // opened by the mouse, closed by a key: the list, not the menu
+  CHECK(at("pane:One/c") && menu.is_open());
+  click_at(menu, value_x, row_y(1), 1);    // the right button steps through nothing
+  CHECK(m.get("c") == "a" && applied.size() == 5);
+
+  // a long one, in windows of every shape: inside the page, whole rows, the value in force in view, and it scrolls
+  for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(720, 1280), ImVec2(640, 360)}) {
+    m.set("many", "40");
+    menu.open_at("Two");
+    menu.open_at("One");
+    for (int i = 0; i < 5; ++i) menu.nav(Nav::Down);
+    if (menu.zone() == Menu::Zone::Buttons) menu.nav(Nav::Up);
+    CHECK(at("pane:One/many"));
+    for (int i = 0; i < 3; ++i) draw_frame(menu, 0.0, display);
+    menu.nav(Nav::Accept);
+    const float scale = layout_scale(display), row_h = std::floor(30.0f * scale), pitch = row_h + std::floor(2.0f * scale);
+    auto shows = [&](int i) {
+      for (int k = 0; k < 3; ++k) draw_frame(menu, 0.0, display);
+      const ImGuiWindow* w = drawn_window("##choices");
+      const ImGuiWindow* pane = nullptr;
+      for (const ImGuiWindow* each = w; each; each = each->ParentWindow) pane = std::strstr(each->Name, "##pane") ? each : pane;
+      CHECK(w && pane);
+      if (!w || !pane) return false;
+      while (pane->ParentWindow && std::strstr(pane->ParentWindow->Name, "##pane")) pane = pane->ParentWindow;
+      CHECK(w->Pos.x >= pane->Pos.x - 1.0f && w->Pos.x + w->Size.x <= pane->Pos.x + pane->Size.x + 1.0f);
+      CHECK(w->Pos.y >= pane->Pos.y - 1.0f && w->Pos.y + w->Size.y <= pane->Pos.y + pane->Size.y + 1.0f);
+      const float top = w->DC.CursorStartPos.y + pitch * float(i);   // (as it is scrolled)
+      return top >= w->Pos.y - 1.0f && top + row_h <= w->Pos.y + w->Size.y + 1.0f;
+    };
+    CHECK(shows(39));
+    for (int i = 0; i < 30; ++i) menu.nav(Nav::Up);
+    CHECK(shows(9));
+    for (int i = 0; i < 60; ++i) menu.nav(Nav::Down);
+    CHECK(shows(59));
+    menu.nav(Nav::Accept);
+    CHECK(m.get("many") == "60");
+  }
+  menu.close();
+}
+
+// The mouse's way back out of sub pages: "Back" in the head line, the right button, and the entry one is in.
+static void test_mouse_way_back() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  int left = 0, answered = 0;
+  const auto third = [&] {
+    auto page = std::make_unique<RowsPage>("Third", [] { return std::vector<Row>{Row::setting("c"), Row::setting("k")}; });
+    page->left = [&] { ++left; };
+    return page;
+  };
+  const auto second = [&] {
+    return std::make_unique<RowsPage>("Second", [&] { return std::vector<Row>{Row::setting("t"), Row::open_page("Third", third)}; });
+  };
+  menu.add_category("One", [&] {
+    return std::vector<Row>{Row::setting("n"), Row::open_page("Second", second), Row::open_page("Ask", [&] {
+                              return std::make_unique<AskPage>("Sure?", "Text.", std::vector<AskButton>{{"No", nullptr}, {"Yes", [&] { ++answered; }}});
+                            })};
+  });
+  menu.add_category("Two", [] { return std::vector<Row>{Row::setting("t")}; });
+  auto at = [&](const char* where) { return menu.focus_description() == where; };
+  menu.open();
+  draw_frame(menu);
+  draw_frame(menu);
+  const ImGuiWindow* rows = drawn_window("##rows");
+  const ImGuiWindow* entries = drawn_window("##entries");
+  CHECK(rows && entries);
+  if (!rows || !entries) return;
+  const float x = rows->Pos.x + rows->Size.x - 100.0f, y0 = rows->Pos.y + 15.0f, back_x = rows->Pos.x + 20.0f, back_y = rows->Pos.y - 14.0f;
+  const float entry_x = entries->Pos.x + 60.0f, entry_y = entries->Pos.y + 30.0f;
+  auto title = [&] { return menu.current_page()->title(); };
+  auto deep = [&] {   // by the mouse alone
+    click_at(menu, x, y0 + 42.0f);
+    CHECK(title() == "Second");
+    click_at(menu, x, y0 + 42.0f);
+    CHECK(title() == "Third");
+  };
+  click_at(menu, back_x, back_y);          // the first page has none
+  click_at(menu, x, y0, 1);
+  CHECK(title() == "One" && menu.is_open() && m.get("n") == "50");
+  deep();
+  CHECK(std::fabs(drawn_window("##rows")->Pos.y + 15.0f - y0) < 0.01f);   // the rows start where they do without it
+  click_at(menu, back_x, back_y);
+  CHECK(title() == "Second" && left == 1);
+  click_at(menu, back_x, back_y);
+  CHECK(title() == "One" && menu.is_open());
+  deep();
+  click_at(menu, x, y0);                   // an open list goes first
+  CHECK(at("pane:Third/c/list"));
+  click_at(menu, x, y0, 1);
+  CHECK(title() == "Third" && !static_cast<RowsPage*>(menu.current_page())->list_open());
+  click_at(menu, x, y0 + 42.0f);           // then a row that waits
+  CHECK(menu.capturing());
+  click_at(menu, x, y0, 1);
+  CHECK(title() == "Third" && !menu.capturing());
+  click_at(menu, x, y0, 1);
+  CHECK(title() == "Second" && m.get("c") == "b");
+  click_at(menu, x, y0, 1);
+  click_at(menu, x, y0, 1);
+  CHECK(title() == "One" && menu.is_open());
+  deep();
+  click_at(menu, entry_x, entry_y);        // the entry it is in: its first page
+  CHECK(title() == "One" && at("list:One") && left == 3);
+  deep();
+  click_at(menu, 5.0f, 5.0f, 1);           // beside the menu: not for it
+  CHECK(title() == "Third");
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Back);                     // B as ever
+  CHECK(title() == "Second");
+  menu.nav(Nav::Back);
+  click_at(menu, x, y0 + 84.0f);           // a page that asks has its own button; the right one is no answer
+  CHECK(title() == "Sure?" && menu.current_page()->has_own_way_back());
+  click_at(menu, back_x, back_y);
+  CHECK(title() == "Sure?");
+  click_at(menu, x, y0, 1);
+  CHECK(title() == "One" && answered == 0);
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
+}
+
 // Setting::waits: the star follows the host's answer, apply runs both ways.
 static void test_waits() {
   std::string applied;
@@ -2393,6 +2696,7 @@ static void test_disabled_setting() {
     return rows;
   });
   ImGuiIO& io = ImGui::GetIO();
+  bool list = false;   // the choices came up
   auto click_all = [&] {
     for (int button : {0, 1})
       for (int row = 0; row < 4; ++row)
@@ -2408,14 +2712,18 @@ static void test_disabled_setting() {
           io.AddMouseButtonEvent(button, false);
           draw_frame(menu);
           menu.cancel_capture();
+          if (menu.focus_description() == "pane:One/c/list") {
+            list = true;
+            menu.nav(Nav::Back);
+          }
         }
   };
   menu.open();
   click_all();
-  CHECK(applied.empty() && m.get("t") == "false" && m.get("c") == "b" && m.get("n") == "50");
+  CHECK(!list && applied.empty() && m.get("t") == "false" && m.get("c") == "b" && m.get("n") == "50");
   enabled = true;
   click_all();
-  CHECK(applied.count("t") && applied.count("c") && applied.count("n"));
+  CHECK(applied.count("t") && list && applied.count("n"));
   io.AddMousePosEvent(-100.0f, -100.0f);
 }
 
@@ -2651,6 +2959,8 @@ int main() {
   test_notice_picture_fades();
   test_notice_text_level();
   test_foot_fits();
+  test_choice_list();
+  test_mouse_way_back();
   test_layout_scale();
   test_waits();
   test_settle();

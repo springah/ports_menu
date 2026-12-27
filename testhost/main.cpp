@@ -200,6 +200,15 @@ struct Runner {
       frames(w.size() > 2 ? std::atoi(arg(2).c_str()) : 2);
       keys.clear();
       frames(2);
+    } else if (c == "click") {   // click <x> <y> [right]: the mouse goes there, and a button is pressed and let go
+      ImGuiIO& io = ImGui::GetIO();
+      const int button = arg(3) == "right" ? 1 : 0;
+      io.AddMousePosEvent((float)std::atof(arg(1).c_str()), (float)std::atof(arg(2).c_str()));
+      frames(2);
+      io.AddMouseButtonEvent(button, true);
+      frames(2);
+      io.AddMouseButtonEvent(button, false);
+      frames(2);
     } else if (c == "frames") {
       frames(std::atoi(arg(1).c_str()));
     } else if (c == "wait") {

@@ -14,7 +14,7 @@ nav rb 5
 close
 expect file-same
 expect log-count "saved" 0
-# it stays in the list after stepping away: 100 is after the last choice, round from there to the first and back
+# it stays among the choices after stepping away: 100 is after the last one; from the list to the first, and back
 open
 nav right
 expect focus pane:Debug/log_level
@@ -25,6 +25,10 @@ nav right
 expect value frame_rate 100
 nav right
 expect value frame_rate 100
+nav a
+expect focus pane:Display/frame_rate/list
+shot list_with_a_typed_value
+nav up 9
 nav a
 expect value frame_rate 30
 nav right 3

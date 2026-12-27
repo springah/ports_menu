@@ -124,6 +124,14 @@ pmenu::Row::open_page("Reset all settings", [&] {
   is no such entry, when that entry does not ask, or when the menu is open and the host does not draw it. A host whose
   `draw` runs and whose picture still does not reach the screen needs a way out of its own.
 
+- **Lists of choices.** The row of a `Kind::Choice` setting opens a list of all its choices over the page: A, Enter or a
+  click on the value. Up and Down go through it, A or a click takes one; B, Esc, the right mouse button or a click beside it
+  leaves the value as it was. Only the one that is taken is set and applied, and saving and Undo are as for any change. Left
+  and Right, and the "<" and ">", step through the choices without the list. A host does nothing for it.
+- **The mouse's way back.** A sub page has "Back" in its head line, and the right mouse button goes one step back: out of an
+  open list, then out of each sub page, as B does (it does not close the menu). So does a click on the entry of the left list
+  that one is in, to its first page. `Page::has_own_way_back` leaves the "Back" out, as on pages that ask.
+
 ## Games on the ReXGlue SDK
 
 The folder `rexglue/` is a second, optional library, `ports_menu_rexglue`, for games built on that SDK. It has what such
@@ -204,7 +212,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 20".
+passed, 0 tests failed out of 21".
 
 ## The test host
 
@@ -226,7 +234,7 @@ Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|
 default is off, the stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
 "Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
 the window mode has it, a script starts without), `theme light|default` (builds it again with a
-host's own colours, or the library's), `text-size normal|largest`, `status <text>`,
+host's own colours, or the library's), `text-size normal|largest`, `status <text>`, `click <x> <y> [right]`,
 `mark` (remembers the tick and the settings file),
 `shot <name>`, and `expect` (open, paused, owns, quit, value, shown, applied, focus, waiting, status, ticks-same,
 ticks-moved, game-input, ini, file-has, file-same, log, log-count).
