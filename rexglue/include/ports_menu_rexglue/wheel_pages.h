@@ -58,10 +58,11 @@ struct WheelRowChange {
   std::string help;
   // Rows of settings only: the default, as the ini file has it ("false", "30"). It is what "Reset all settings" goes back to
   // and nothing else: the game's own start value and the ini file it writes for a new player must say the same. A slider can
-  // only show its steps (wheel_rotation, wheel_strength and wheel_centring go in tens): for a value between two the nearest is
+  // only show its steps (wheel_rotation, wheel_strength and wheel_centring go in tens, unless `step` says otherwise): for a value between two the nearest is
   // taken, for one that is no value the row keeps its own default, and WheelSettings says so in the log.
   std::string fallback;
   bool hidden = false;
+  int step = 0;   // of a slider, for a default that is not on the row's own steps; 0 = the row's own
 };
 
 struct WheelHost {

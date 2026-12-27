@@ -1,5 +1,6 @@
 // Tests for rexglue/src/wheel_pages.cpp in a real Menu, and for the store of cvar_settings.cpp, over tests/fake_sdk. What the
 // SDK's own calls do with a device is not tested here, nor is anything drawn.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -166,6 +167,15 @@ static void test_told_at_setup() {
   CHECK(g.enter({"Wheel"}) && fake_log.size() == 3);
   Game fine;
   CHECK(fine.lines_at_setup.empty());
+  // a default between the row's own steps, with the step that has it: shown as it is, and what a reset goes back to
+  WheelHost fives;
+  fives.rows["wheel_strength"].fallback = "35";
+  CHECK(Game(fives).lines_at_setup.size() == 1);
+  fives.rows["wheel_strength"].step = 5;
+  Game five(fives);
+  CHECK(five.lines_at_setup.empty());
+  const auto row = std::find_if(five.settings.begin(), five.settings.end(), [](const HostSetting& s) { return s.setting.id == "wheel_strength"; });
+  CHECK(row != five.settings.end() && row->setting.fallback == "35" && row->setting.step == 5);
 }
 
 static void test_capture() {

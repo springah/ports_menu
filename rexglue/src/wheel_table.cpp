@@ -105,13 +105,13 @@ Setting InWheelSection(const char* id, const char* key, const char* label, const
   return s;
 }
 
-Setting SettingOf(const Spec& row) {
+Setting SettingOf(const Spec& row, const WheelRowChange& theirs) {
   Setting s = InWheelSection(row.id, row.key, row.label, row.help, row.fallback);
   if (row.step != 0) {
     s.kind = Kind::Slider;
     s.min = row.min;
     s.max = row.max;
-    s.step = row.step;
+    s.step = theirs.step > 0 ? theirs.step : row.step;
     s.unit = row.unit;
   }
   return s;
@@ -119,9 +119,10 @@ Setting SettingOf(const Spec& row) {
 
 // The default the game wants, in a form the row can show: "30 %" is 30, 25 on a row of tens is its nearest step, and what is no
 // value at all leaves the row its own. `problem` says so when it is not the text the game gave.
-std::string FallbackOf(const Spec& row, const std::string& wanted, std::string* problem) {
+std::string FallbackOf(const Spec& row, const WheelRowChange& theirs, std::string* problem) {
+  const std::string& wanted = theirs.fallback;
   if (wanted.empty()) return row.fallback;
-  const Setting s = SettingOf(row);
+  const Setting s = SettingOf(row, theirs);
   std::string number = wanted;
   const std::string unit = s.unit.substr(std::min(s.unit.find_first_not_of(' '), s.unit.size()));
   if (!unit.empty() && number.ends_with(unit)) number.resize(number.size() - unit.size());
@@ -148,10 +149,10 @@ std::vector<WheelSetting> WheelTable(const WheelHost& host) {
   for (const Spec& row : kRows) {
     if (!Has(row, host)) continue;
     const WheelRowChange& theirs = ChangeOf(host.rows, row.id);
-    Setting s = SettingOf(row);
+    Setting s = SettingOf(row, theirs);
     s.label = Or(theirs.label, row.label);
     s.help = Or(theirs.help, row.help);
-    s.fallback = FallbackOf(row, theirs.fallback, nullptr);
+    s.fallback = FallbackOf(row, theirs, nullptr);
     all.push_back({std::move(s), row.cvar, row.waits});
   }
   for (const auto& [cvar, key] : kAssigned) {
@@ -187,7 +188,7 @@ std::vector<std::string> WheelHostProblems(const WheelHost& host) {
     const auto row = std::find_if(std::begin(kRows), std::end(kRows), [&](const Spec& r) { return id == r.id; });
     if (row != std::end(kRows)) {
       std::string line;
-      FallbackOf(*row, change.fallback, &line);
+      FallbackOf(*row, change, &line);
       if (!line.empty()) lines.push_back(std::move(line));
     } else if (std::find(std::begin(kTests), std::end(kTests), id) == std::end(kTests)) {
       lines.push_back("the steering wheel pages have no row \"" + id + "\": what the game wants of it is not done");
