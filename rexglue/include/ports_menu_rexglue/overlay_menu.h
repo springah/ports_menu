@@ -75,7 +75,7 @@ struct OverlayHost {
   std::function<void(const char* source)> quit;
   std::function<void(bool up)> screen_up;              // the menu opened / closed (on the thread that presents). Optional
   std::function<void(bool on)> set_fullscreen;         // to the window, not from inside this call
-  std::function<std::string()> text_size;              // "large" and "larger": the text one or two sizes up. Optional
+  std::function<std::string()> text_size;              // "large" and "larger": see TextSize. Optional
   std::string version;                                 // "1.2.3", at the right of the hint line
   std::string in_use_note;                             // ends the log line that says the menu is in use
 

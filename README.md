@@ -97,6 +97,9 @@ More that a host can use:
   still undoes that.
 - **Windows that stand on end.** Sizes follow the window's shorter side, and in a window higher than wide the columns
   give way. Pass the whole display size to `pick_font`, not only its height, so that the text follows too.
+- **Text sizes.** Fonts baked at 15, 16, 18, 22, 23, 27, 30, 33, 40, 45, 50, 62 and 76 pixels give the menu the size it wants
+  in every window: 15 at 720 lines, 16 at 800, 23 at 1080, 30 at 1440, 45 at 2160. With fewer it takes the next smaller one.
+  A host that lets the player choose gives `pick_font` a `TextSize`: `Large` and `Larger` are 22 and 27 at 720 lines.
 - **Lists.** `ListItem::second` is a second, dimmer line under an item's title, a translation for example. A
   `ListPage` given a `version` function asks for its items again whenever that number changes while it is shown.
 - **Rows to read.** A text row with `takes_cursor` can be stepped onto, so that its help can show a long path in full.

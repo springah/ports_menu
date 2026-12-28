@@ -1638,6 +1638,59 @@ static void test_layout_scale() {
   CHECK(before - after >= 0.0f && before - after < 3.0f);   // no jump when a window is resized through a square
 }
 
+// The font for a window and the player's text size, with every step baked and with the fewer ones hosts baked before.
+static void test_text_sizes() {
+  std::vector<std::unique_ptr<ImFont>> made;
+  const auto bake = [&](std::initializer_list<float> sizes) {
+    std::vector<ImFont*> fonts;
+    for (const float size : sizes) {
+      made.push_back(std::make_unique<ImFont>());
+      made.back()->LegacySize = size;
+      fonts.push_back(made.back().get());
+    }
+    return fonts;
+  };
+  const std::vector<ImFont*> now = bake({15, 16, 18, 22, 23, 27, 30, 33, 40, 45, 50, 62, 76}), before = bake({15, 18, 22, 27, 33, 40, 50, 62, 76}),
+                             shorter = bake({15, 18, 22, 27, 33, 40, 50});
+  const auto px = [](const std::vector<ImFont*>& fonts, float height, TextSize size) {
+    const ImFont* f = pick_font(fonts.data(), (int)fonts.size(), ImVec2(height * 2.0f, height), size);
+    return f ? (int)f->LegacySize : 0;
+  };
+  struct { float height; int normal, normal_before, large, larger; } const table[] = {
+      {720, 15, 15, 22, 27}, {800, 16, 15, 22, 27}, {900, 18, 18, 27, 33}, {1080, 23, 22, 33, 40}, {1440, 30, 27, 40, 50}, {2160, 45, 40, 62, 76}};
+  for (const auto& t : table) {
+    CHECK(px(now, t.height, TextSize::Normal) == t.normal && px(before, t.height, TextSize::Normal) == t.normal_before);
+    CHECK(px(now, t.height, TextSize::Large) == t.large && px(before, t.height, TextSize::Large) == t.large);
+    CHECK(px(now, t.height, TextSize::Larger) == t.larger && px(before, t.height, TextSize::Larger) == t.larger);
+  }
+  // Large and Larger as they always were, at every height: 18 pixels at 720 lines, then up among the fonts a host baked
+  const auto old_rule = [](const std::vector<ImFont*>& fonts, float height, int up) {
+    const float scale = layout_scale(height);
+    size_t at = 0;
+    while (at + 1 < fonts.size() && fonts[at + 1]->LegacySize <= 18.0f * scale + 0.5f) ++at;
+    for (; up > 0 && at + 1 < fonts.size() && fonts[at + 1]->LegacySize <= 30.0f * scale * 0.92f; --up) ++at;
+    return (int)fonts[at]->LegacySize;
+  };
+  int wrong = 0;
+  for (int height = 200; height <= 4400; ++height) {
+    const float h = float(height);
+    for (const auto* fonts : {&now, &before, &shorter}) {
+      const auto& old = fonts == &shorter ? shorter : before;
+      const int normal = px(*fonts, h, TextSize::Normal), large = px(*fonts, h, TextSize::Large), larger = px(*fonts, h, TextSize::Larger);
+      wrong += large != old_rule(old, h, 1) || larger != old_rule(old, h, 2);
+      wrong += normal < 15 || normal > old_rule(old, h, 0) || float(normal) > 15.0f * layout_scale(h) + 0.5f;
+    }
+  }
+  CHECK(wrong == 0);
+  // a window on end goes by its shorter side; a host with one font, or none
+  const std::vector<ImFont*> one = bake({20});
+  CHECK(pick_font(now.data(), (int)now.size(), ImVec2(1080, 1920), TextSize::Large)->LegacySize == 33.0f);
+  for (const TextSize size : {TextSize::Normal, TextSize::Large, TextSize::Larger}) {
+    CHECK(pick_font(one.data(), 1, ImVec2(1280, 720), size) == one[0]);
+    CHECK(pick_font(nullptr, 0, ImVec2(1280, 720), size) == nullptr);
+  }
+}
+
 static void test_notice_places() {
   std::map<std::string, std::string> applied;
   Model m = make_model(&applied);
@@ -1788,7 +1841,7 @@ static void test_notice_text_level() {
   // that fits a row; texts lower and higher than the picture, the last one broken into lines by the menu
   int higher = 0;
   for (const float height : {720.0f, 800.0f, 1080.0f})
-    for (const float at_720 : {18.0f, 20.0f, 22.0f, 27.0f})
+    for (const float at_720 : {15.0f, 18.0f, 20.0f, 22.0f, 27.0f})
       for (const char* body : {"", "HHH", "H\nH\nH", "HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH"}) {
         display.y = height;
         const float scale = layout_scale(display), size = std::floor(at_720 * scale);
@@ -1825,7 +1878,7 @@ static void test_foot_fits() {
   const std::string full = "Achoose|Bback|LB/RBpage|F4,Start+BackorL3+R3closes", footer = "v10.20.30";
   int whole = 0, shortened = 0, kept = 0, cut = 0;
   for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(720, 1280)})
-    for (const float at_720 : {18.0f, 20.0f, 22.0f, 27.0f})
+    for (const float at_720 : {15.0f, 18.0f, 20.0f, 22.0f, 27.0f})
       for (const bool clears : {false, true})
         for (const std::string& status : {std::string("Installed."), "Import: " + name + ", from the next start.", name}) {
           const float scale = layout_scale(display), size = std::floor(at_720 * scale);
@@ -2149,7 +2202,7 @@ static void test_choice_list_small_windows() {
     ImGui::PopFont();
     ImGui::Render();
   };
-  for (const float text : {13.0f, 18.0f, 27.0f})
+  for (const float text : {13.0f, 15.0f, 18.0f, 27.0f})
     for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(640, 360), ImVec2(480, 270), ImVec2(320, 240), ImVec2(240, 320), ImVec2(320, 200)}) {
       Menu menu(m, nullptr, Hooks());
       menu.add_category("One", [] {
@@ -2375,7 +2428,7 @@ static void test_long_values_in_frames() {
   ImGuiIO& io = ImGui::GetIO();
   io.AddMousePosEvent(-100.0f, -100.0f);
   for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(1280, 800), ImVec2(1920, 1080)})
-    for (const float at_720 : {18.0f, 20.0f, 22.0f, 27.0f})
+    for (const float at_720 : {15.0f, 18.0f, 20.0f, 22.0f, 27.0f})
       for (kind = 0; kind < 6; ++kind)
         for (const std::string& words : {longest, std::string("HH")}) {
           const float s = layout_scale(display), size = std::floor(at_720 * s);
@@ -3168,6 +3221,7 @@ int main() {
   test_choice_list_changes();
   test_mouse_way_back();
   test_layout_scale();
+  test_text_sizes();
   test_waits();
   test_settle();
   test_page_left();

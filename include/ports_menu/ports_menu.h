@@ -536,7 +536,8 @@ class ListPage final : public Page {
 // give way so that the values keep their room, and the menu may be higher than max_height by what it lost in width.
 // ------------------------------------------------------------------------------------------------------------------
 struct Theme {
-  float text_px = 18.0f;              // the text size at scale 1 (the host bakes fonts; see pick_font)
+  float text_px = 15.0f;              // the text size at scale 1 (the host bakes fonts; see pick_font)
+  float large_from_px = 18.0f;        // ... and what TextSize::Large and Larger are one and two steps up from
   float width = 900.0f;               // the menu window
   float max_height = 640.0f;          // ... never taller than this, nor than the display less a margin
   float margin = 12.0f;
@@ -566,6 +567,12 @@ struct Theme {
 // Picks the largest of the host's baked fonts that is not larger than theme.text_px * scale (or the smallest).
 ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, const Theme& theme = Theme());
 float layout_scale(ImVec2 display);         // the shorter side / 720, from 1 to 3
+// The player's own text size, for a host that offers one. Normal is the font above. Large and Larger are one and two steps up
+// from the step for large_from_px * scale, on the steps 15, 18, 22, 27, 33, 40, 50, 62, 76, as long as a line still fits in a
+// row; then the largest baked font not over that. They do not hang on what else a host bakes. With 16, 23, 30 and 45 baked as
+// well, Normal is 15 pixels at 720 lines, 16 at 800, 23 at 1080, 30 at 1440 and 45 at 2160.
+enum class TextSize { Normal, Large, Larger };
+ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, TextSize size, const Theme& theme = Theme());
 // The same from the height alone: right only for a window that is not higher than wide.
 ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme = Theme());
 float layout_scale(float display_height);

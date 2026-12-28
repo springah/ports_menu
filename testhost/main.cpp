@@ -25,7 +25,7 @@ namespace {
 
 using namespace testhost;
 
-const float kFontSizes[] = {15.0f, 18.0f, 20.0f, 22.0f, 27.0f, 33.0f, 40.0f};
+const float kFontSizes[] = {15.0f, 16.0f, 18.0f, 22.0f, 23.0f, 27.0f, 30.0f, 33.0f, 40.0f, 45.0f, 50.0f, 62.0f, 76.0f};
 std::vector<ImFont*> g_fonts;
 
 void bake_fonts(const std::string& font_path) {

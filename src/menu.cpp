@@ -25,8 +25,8 @@ ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, const Theme& 
   return pick_font(fonts, count, std::min(display.x, display.y), theme);
 }
 
-ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme) {
-  const float want = theme.text_px * layout_scale(display_height);
+// The largest one that is not over `want` (by more than half a pixel), or the smallest there is.
+static ImFont* font_up_to(ImFont* const* fonts, int count, float want) {
   ImFont* best = nullptr;
   ImFont* smallest = nullptr;
   for (int i = 0; i < count; ++i) {
@@ -36,6 +36,21 @@ ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const T
     if (f->LegacySize <= want + 0.5f && (!best || f->LegacySize > best->LegacySize)) best = f;
   }
   return best ? best : smallest;
+}
+
+ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme) {
+  return font_up_to(fonts, count, theme.text_px * layout_scale(display_height));
+}
+
+ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, TextSize size, const Theme& theme) {
+  if (size == TextSize::Normal) return pick_font(fonts, count, display, theme);
+  static constexpr float kSteps[] = {15.0f, 18.0f, 22.0f, 27.0f, 33.0f, 40.0f, 50.0f, 62.0f, 76.0f};
+  constexpr int kCount = (int)std::size(kSteps);
+  const float scale = layout_scale(display), limit = theme.row_height * scale * 0.92f;
+  int at = 0;
+  while (at + 1 < kCount && kSteps[at + 1] <= theme.large_from_px * scale + 0.5f) ++at;
+  for (int up = size == TextSize::Larger ? 2 : 1; up > 0 && at + 1 < kCount && kSteps[at + 1] <= limit; --up) ++at;
+  return font_up_to(fonts, count, kSteps[at]);
 }
 
 Menu::Menu(Model& model, Store* store, Hooks hooks, Theme theme)

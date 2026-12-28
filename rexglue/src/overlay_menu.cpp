@@ -406,25 +406,18 @@ void OverlayMenu::Draw(float width, float height, double time) {
   menu_->draw(frame);
 }
 
-// The library's rule for the window's size, then one or two sizes up for the player's own text size, as long as a line of text
-// still fits in a row. The menu grows with the window, so this is the same picture at every size of it, and a window that is
+// The library's rule for the window's size and the player's own text size (pick_font). The menu grows with the window, so this is the same picture at every size of it, and a window that is
 // shown shrunk (a Steam Deck's screen) needs nothing extra.
 ImFont* OverlayMenu::PickFont(ImVec2 display) {
-  const std::vector<ImFont*>& fonts = host_.fonts;
-  ImFont* font = pick_font(fonts.data(), int(fonts.size()), display, menu_->theme());
-  auto at = std::find(fonts.begin(), fonts.end(), font);
-  if (font == nullptr || at == fonts.end()) return font;
   const std::string size = host_.text_size ? host_.text_size() : std::string("normal");
-  const float limit = menu_->theme().row_height * layout_scale(display) * 0.92f;
-  for (int steps = size == "larger" ? 2 : size == "large" ? 1 : 0; steps > 0; --steps) {
-    if (at + 1 == fonts.end() || (*(at + 1))->LegacySize > limit) break;
-    ++at;
-  }
-  if (const int key = int((*at)->LegacySize) * 100000 + int(display.y); key != font_logged_) {
+  const TextSize wanted = size == "larger" ? TextSize::Larger : size == "large" ? TextSize::Large : TextSize::Normal;
+  ImFont* const font = pick_font(host_.fonts.data(), int(host_.fonts.size()), display, wanted, menu_->theme());
+  if (font == nullptr) return nullptr;
+  if (const int key = int(font->LegacySize) * 100000 + int(display.y); key != font_logged_) {
     font_logged_ = key;
-    REXLOG_WARN("menu: text is {:.0f} px in a window {:.0f} lines high (menu text size {})", (*at)->LegacySize, display.y, size);
+    REXLOG_WARN("menu: text is {:.0f} px in a window {:.0f} lines high (menu text size {})", font->LegacySize, display.y, size);
   }
-  return *at;
+  return font;
 }
 
 }  // namespace pmenu::rexglue
