@@ -428,7 +428,8 @@ class RowsPage final : public Page {
 
  private:
   void open_list(Menu& menu, const std::string& setting_id);
-  void take_choice(Menu& menu, int i);
+  void take_choice(Menu& menu, const std::string& value);
+  bool follow_list(Menu& menu);      // the choices may have changed: the cursor follows its value, or the list closes
   bool list_nav(Menu& menu, Nav n);
   // The open list, over the rows: `a` and `b` are the corners of the row's value, `top` where the rows begin.
   void draw_list(Menu& menu, const PaneContext& ctx, ImVec2 a, ImVec2 b, float top);
@@ -445,9 +446,11 @@ class RowsPage final : public Page {
   std::string cursor_key_;
   bool scroll_to_cursor_ = false;
   std::string list_of_;              // the setting whose choices are open; empty = no list. Its row has the cursor
+  std::string list_value_;           // the choice the list's cursor is on; list_cursor_ is its place
   int list_cursor_ = 0;
   bool scroll_list_ = false, center_list_ = false;
   ImVec2 list_a_, list_b_;           // where the list was drawn last
+  bool list_by_click_ = false;       // opened by the mouse: the rest of a double click there is not a click beside it
   bool list_click_ = false;          // the mouse button went down for the list and is still down: no row's
 };
 

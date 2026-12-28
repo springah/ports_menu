@@ -61,4 +61,16 @@ nav b
 size 720 1280
 nav a
 shot list_on_end
+# a list that is longer than a small window has room for
+nav b
+text-size normal
+size 480 270
+nav up 9
+nav a
+nav down 9
+shot list_small_window
+nav b
+size 320 240
+nav a
+shot list_smallest_window
 close

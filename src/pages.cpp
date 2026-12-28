@@ -111,33 +111,49 @@ void RowsPage::open_list(Menu& menu, const std::string& setting_id) {
   const std::vector<Choice> all = menu.model().choices(setting_id);
   if (all.size() < 2) return;
   list_of_ = setting_id;
+  list_by_click_ = false;
   list_cursor_ = 0;
   for (int i = 0; i < (int)all.size(); ++i)
     if (all[i].value == menu.model().get(setting_id)) list_cursor_ = i;
+  list_value_ = all[list_cursor_].value;
   scroll_list_ = center_list_ = true;
   list_a_ = list_b_ = ImVec2(0.0f, 0.0f);
   menu.take_cursor();   // opened by the mouse as well: Esc closes the list, not the menu
   menu.log("list of " + setting_id);
 }
 
-void RowsPage::take_choice(Menu& menu, int i) {
+bool RowsPage::follow_list(Menu& menu) {
+  const std::vector<Choice> all = menu.model().choices(list_of_);
+  const auto at = std::find_if(all.begin(), all.end(), [this](const Choice& c) { return c.value == list_value_; });
+  if (all.size() < 2 || at == all.end()) {   // nothing left to choose, or what the cursor was on is gone
+    list_of_.clear();
+    return false;
+  }
+  const int i = int(at - all.begin());
+  if (i != list_cursor_) scroll_list_ = true;
+  list_cursor_ = i;
+  return true;
+}
+
+void RowsPage::take_choice(Menu& menu, const std::string& value) {
   const std::string id = list_of_;
-  const std::vector<Choice> all = menu.model().choices(id);
   list_of_.clear();
-  if (i >= 0 && i < (int)all.size() && menu.model().set(id, all[i].value)) menu.log("set " + id + " = " + menu.model().get(id));
+  if (menu.model().set(id, value)) menu.log("set " + id + " = " + menu.model().get(id));
 }
 
 bool RowsPage::list_nav(Menu& menu, Nav n) {
-  const int count = (int)menu.model().choices(list_of_).size();
-  list_cursor_ = std::clamp(list_cursor_, 0, std::max(0, count - 1));
+  if (!follow_list(menu)) return true;   // it was meant for the list
   switch (n) {
     case Nav::Up:
-    case Nav::Down:
-      list_cursor_ = std::clamp(list_cursor_ + (n == Nav::Up ? -1 : 1), 0, std::max(0, count - 1));
+    case Nav::Down: {
+      const std::vector<Choice> all = menu.model().choices(list_of_);
+      list_cursor_ = std::clamp(list_cursor_ + (n == Nav::Up ? -1 : 1), 0, (int)all.size() - 1);
+      list_value_ = all[list_cursor_].value;
       scroll_list_ = true;
       return true;
+    }
     case Nav::Accept:
-      take_choice(menu, list_cursor_);
+      take_choice(menu, list_value_);
       return true;
     case Nav::Back:
       list_of_.clear();
@@ -283,7 +299,11 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
   const bool rows_have_mouse = !list_open() && !list_click_;
   const ImVec2 mouse = ImGui::GetIO().MousePos;
   const bool on_list = mouse.x >= list_a_.x && mouse.x < list_b_.x && mouse.y >= list_a_.y && mouse.y < list_b_.y;
-  if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !on_list) list_of_.clear();
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (ImGui::GetMouseClickedCount(ImGuiMouseButton_Left) == 1) list_by_click_ = false;
+    if (!on_list && !list_by_click_) list_of_.clear();
+  }
+  if (list_open()) follow_list(menu);
   bool list_row = false;       // its row is still there
   ImVec2 list_at, list_to;
 
@@ -398,6 +418,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
               if (m.step(st->id, 1)) menu.log("set " + st->id + " = " + m.get(st->id));
             } else if (mx >= va.x) {
               activate(menu, r, 1);   // the middle: the list
+              list_by_click_ = list_open();
             }
           }
           if (enabled && i == cursor_ && list_of_ == st->id) {
@@ -465,13 +486,6 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
   }
   ImGui::EndChild();
   if (!list_row) list_of_.clear();   // also when its row has gone or can no longer be changed
-  if (list_open()) {
-    const ImVec2 back_to = ImGui::GetCursorScreenPos();
-    list_at.y = std::clamp(list_at.y, rows_at.y, rows_at.y + rows_size.y);   // (the rows may be scrolled under it)
-    list_to.y = std::clamp(list_to.y, rows_at.y, rows_at.y + rows_size.y);
-    draw_list(menu, ctx, list_at, list_to, rows_at.y);
-    ImGui::SetCursorScreenPos(back_to);
-  }
 
   // help and note
   ImGui::Dummy(ImVec2(0.0f, t.item_spacing.y * s * 0.5f));
@@ -499,6 +513,12 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     ImGui::SameLine();
     ImGui::TextColored(t.dim, "takes effect at the next start");
   }
+
+  if (list_open()) {   // last: over the help as well, where ImGui may put a child's background on the page itself
+    list_at.y = std::clamp(list_at.y, rows_at.y, rows_at.y + rows_size.y);   // (the rows may be scrolled under it)
+    list_to.y = std::clamp(list_to.y, rows_at.y, rows_at.y + rows_size.y);
+    draw_list(menu, ctx, list_at, list_to, rows_at.y);
+  }
 }
 
 void RowsPage::draw_list(Menu& menu, const PaneContext& ctx, ImVec2 a, ImVec2 b, float top) {
@@ -519,12 +539,17 @@ void RowsPage::draw_list(Menu& menu, const PaneContext& ctx, ImVec2 a, ImVec2 b,
   const float need_w = mark_w + text_w + 8.0f * s + 2.0f * pad + bar_w;
   const auto high = [&](int rows) { return float(rows) * (row_h + gap) - gap + 2.0f * pad; };
   const float off = std::floor(5.0f * s);   // clear of the outline of the row
-  const float below = pane_at.y + pane_size.y - b.y - off, above = a.y - top - off;
+  const float foot = pane_at.y + pane_size.y;
+  top = std::max(top, pane_at.y);
+  const float below = foot - b.y - off, above = a.y - top - off;
   const bool under = high(count) <= below || below >= above;
+  float room = under ? below : above;
+  if (high(std::min(count, 3)) > room) room = foot - top;   // a very small window: over the row itself
   int rows = count;
-  while (rows > 1 && high(rows) > (under ? below : above)) --rows;
-  const float x = std::max(std::min(a.x, b.x - need_w), pane_at.x), h = std::ceil(high(rows));
-  list_a_ = ImVec2(std::floor(x), std::floor(under ? b.y + off : a.y - off - h));
+  while (rows > 1 && high(rows) > room) --rows;
+  const float x = std::max(std::min(a.x, b.x - need_w), pane_at.x), h = std::max(std::min(std::ceil(high(rows)), std::floor(room)), 1.0f);
+  // (clamped: never outside the page, whose own edges cut off what is)
+  list_a_ = ImVec2(std::floor(x), std::floor(std::clamp(under ? b.y + off : a.y - off - h, top, std::max(top, foot - h))));
   list_b_ = ImVec2(b.x, list_a_.y + h);
 
   ImGui::SetCursorScreenPos(list_a_);
@@ -534,19 +559,19 @@ void RowsPage::draw_list(Menu& menu, const PaneContext& ctx, ImVec2 a, ImVec2 b,
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(t.window_bg.x, t.window_bg.y, t.window_bg.z, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_Border, t.accent);
   ImGui::BeginChild("##choices", ImVec2(list_b_.x - list_a_.x, h), ImGuiChildFlags_Borders,
-                    ImGuiWindowFlags_NoNav | (rows == count ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0));
+                    ImGuiWindowFlags_NoNav | (high(count) <= h ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : 0));
   ImDrawList* dl = ImGui::GetWindowDrawList();
-  list_cursor_ = std::clamp(list_cursor_, 0, std::max(0, count - 1));
   int taken = -1;
   for (int i = 0; i < count; ++i) {
     ImGui::PushID(i);
     const ImVec2 ra = ImGui::GetCursorScreenPos();
     const ImVec2 rb(ra.x + ImGui::GetContentRegionAvail().x, ra.y + row_h);
     ImGui::InvisibleButton("##choice", ImVec2(rb.x - ra.x, row_h));
-    if (ImGui::IsItemClicked()) taken = i;
+    if (ImGui::IsItemClicked() && !list_by_click_) taken = i;
     const bool cursor = i == list_cursor_;
     if (cursor && scroll_list_) {
-      ImGui::ScrollToItem(center_list_ ? ImGuiScrollFlags_AlwaysCenterY : ImGuiScrollFlags_KeepVisibleEdgeY);
+      // the list alone scrolls: the page under it would take the list with it
+      ImGui::ScrollToItem((center_list_ ? ImGuiScrollFlags_AlwaysCenterY : ImGuiScrollFlags_KeepVisibleEdgeY) | ImGuiScrollFlags_NoScrollParent);
       scroll_list_ = center_list_ = false;
     }
     const float lit = cursor ? 1.0f : ImGui::IsItemHovered() ? 0.5f : 0.0f;
@@ -563,7 +588,7 @@ void RowsPage::draw_list(Menu& menu, const PaneContext& ctx, ImVec2 a, ImVec2 b,
   ImGui::EndChild();
   ImGui::PopStyleColor(2);
   ImGui::PopStyleVar(3);
-  if (taken >= 0) take_choice(menu, taken);
+  if (taken >= 0) take_choice(menu, all[taken].value);
 }
 
 // ------------------------------------------------------------------------------------------------------------------

@@ -128,6 +128,8 @@ pmenu::Row::open_page("Reset all settings", [&] {
   click on the value. Up and Down go through it, A or a click takes one; B, Esc, the right mouse button or a click beside it
   leaves the value as it was. Only the one that is taken is set and applied, and saving and Undo are as for any change. Left
   and Right, and the "<" and ">", step through the choices without the list. A host does nothing for it.
+  What changed for players: A on such a row opens the list (it took the next value), and the right mouse button goes back (it
+  took the value before).
 - **The mouse's way back.** A sub page has "Back" in its head line, and the right mouse button goes one step back: out of an
   open list, then out of each sub page, as B does (it does not close the menu). So does a click on the entry of the left list
   that one is in, to its first page. `Page::has_own_way_back` leaves the "Back" out, as on pages that ask.

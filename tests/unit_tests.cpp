@@ -2081,6 +2081,7 @@ static void test_choice_list() {
   draw_frame(menu);
   CHECK(m.get("n") == "50" && at("pane:One/c"));
   click_at(menu, value_x, row_y(1));
+  step(30);                                // (longer than a double click)
   click_at(menu, value_x, row_y(1));       // on its own row again
   CHECK(at("pane:One/c") && m.get("c") == "a");
   click_at(menu, value_x, row_y(1));
@@ -2125,6 +2126,154 @@ static void test_choice_list() {
     CHECK(m.get("many") == "60");
   }
   menu.close();
+}
+
+// An open list in a window of any size: on the screen, inside the page.
+static void test_choice_list_small_windows() {
+  Model m;
+  std::vector<Choice> many;
+  for (int i = 1; i <= 25; ++i) many.push_back({std::to_string(i), "Number " + std::to_string(i)});
+  const std::string help = "A help of a few lines, for the room it takes from the rows: in a small window next to nothing is left for them.";
+  for (const char* id : {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"})
+    m.add({id, id, help, Kind::Choice, "13", many, 0, 0, 1, "", When::NextStart, "", "", nullptr});
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
+  auto draw = [&](Menu& menu, ImVec2 display, float text) {
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = display;
+    io.DeltaTime = 1.0f / 60.0f;
+    Frame f;
+    f.display = display;
+    ImGui::NewFrame();
+    ImGui::PushFont(nullptr, text);
+    menu.draw(f);
+    ImGui::PopFont();
+    ImGui::Render();
+  };
+  for (const float text : {13.0f, 18.0f, 27.0f})
+    for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(640, 360), ImVec2(480, 270), ImVec2(320, 240), ImVec2(240, 320), ImVec2(320, 200)}) {
+      Menu menu(m, nullptr, Hooks());
+      menu.add_category("One", [] {
+        std::vector<Row> rows;
+        for (const char* id : {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}) rows.push_back(Row::setting(id));
+        return rows;
+      });
+      menu.open();
+      menu.nav(Nav::Right);
+      for (int row = 0; row < 12; ++row) {
+        for (int k = 0; k < 3; ++k) draw(menu, display, text);
+        menu.nav(Nav::Accept);
+        for (const int moves : {0, 12, -24}) {   // on the value in force, at the end, at the beginning
+          for (int k = 0; k < std::abs(moves); ++k) menu.nav(moves > 0 ? Nav::Down : Nav::Up);
+          for (int k = 0; k < 4; ++k) draw(menu, display, text);
+          const ImGuiWindow* list = drawn_window("##choices");
+          CHECK(list != nullptr);
+          if (!list) return;
+          const ImGuiWindow* pane = list->ParentWindow;
+          CHECK(list->Pos.y >= std::max(pane->Pos.y, 0.0f) - 0.5f && list->Pos.y + list->Size.y <= std::min(pane->Pos.y + pane->Size.y, display.y) + 0.5f);
+          CHECK(list->Pos.x >= std::max(pane->Pos.x, 0.0f) - 0.5f && list->Pos.x + list->Size.x <= std::min(pane->Pos.x + pane->Size.x, display.x) + 0.5f);
+          const float at = list->DC.CursorStartPos.y + 32.0f * float(12 + (moves > 0 ? 12 : moves < 0 ? -12 : 0));
+          CHECK(at + 15.0f >= list->Pos.y && at + 15.0f <= list->Pos.y + list->Size.y);   // the line the cursor is on can be seen
+        }
+        menu.nav(Nav::Back);
+        menu.nav(Nav::Down);
+      }
+    }
+}
+
+// Nothing of the page shows through an open list: with other words in the help under it, the same picture.
+static void test_choice_list_covers() {
+  Model m;
+  Setting& s = m.add({"c", "Choice", "", Kind::Choice, "a", {{"a", "A"}, {"b", "B"}, {"c", "C"}, {"d", "D"}, {"e", "E"}}, 0, 0, 1, "", When::Now, "", "", nullptr});
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("c")}; });
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
+  menu.open();
+  menu.nav(Nav::Right);
+  menu.nav(Nav::Accept);
+  for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(480, 270), ImVec2(480, 240), ImVec2(480, 220), ImVec2(480, 200)}) {
+    std::vector<uint32_t> pictures[2];
+    for (int i = 0; i < 2; ++i) {
+      s.help.clear();
+      for (int k = 0; k < 60; ++k) s.help += i ? "MMMM " : "iiii ";
+      for (int k = 0; k < 4; ++k) draw_frame(menu, 0.0, display);
+      testhost::Canvas c((int)display.x, (int)display.y);
+      c.render(ImGui::GetDrawData());
+      pictures[i] = c.pixels();
+    }
+    const ImGuiWindow* list = drawn_window("##choices");
+    CHECK(list != nullptr);
+    if (!list) return;
+    int other = 0;
+    for (int y = (int)list->Pos.y + 4; y < int(list->Pos.y + list->Size.y) - 4; ++y)
+      for (int x = (int)list->Pos.x + 4; x < int(list->Pos.x + list->Size.x) - 4; ++x) {
+        const size_t at = size_t(y) * size_t(display.x) + size_t(x);
+        other += pictures[0][at] != pictures[1][at];
+      }
+    CHECK(pictures[0] != pictures[1] && other == 0);
+  }
+}
+
+// The choices change while the list is open: the cursor stays on its value, or the list closes; and a double click.
+static void test_choice_list_changes() {
+  Model m;
+  Setting& s = m.add({"c", "Choice", "", Kind::Choice, "b", {{"a", "A"}, {"b", "B"}, {"c", "C"}, {"d", "D"}}, 0, 0, 1, "", When::Now, "", "", nullptr});
+  const std::vector<Choice> four = s.choices;
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("c")}; });
+  auto at = [&](const char* where) { return menu.focus_description() == where; };
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
+  auto open_on_c = [&] {
+    s.choices = four;
+    m.set("c", "b");
+    menu.nav(Nav::Accept);
+    menu.nav(Nav::Down);
+    draw_frame(menu);
+    CHECK(at("pane:One/c/list"));
+  };
+  menu.open();
+  menu.nav(Nav::Right);
+  for (const bool drawn : {false, true}) {   // the press may come before the next picture, or after it
+    open_on_c();                             // the first one goes: still on C
+    s.choices.erase(s.choices.begin());
+    if (drawn) draw_frame(menu);
+    menu.nav(Nav::Accept);
+    CHECK(at("pane:One/c") && m.get("c") == "c");
+    open_on_c();                             // C itself goes: nothing is taken, and the press opens no other list
+    s.choices.erase(s.choices.begin() + 2);
+    if (drawn) draw_frame(menu);
+    CHECK(at("pane:One/c") == drawn);
+    if (!drawn) menu.nav(Nav::Accept);
+    CHECK(at("pane:One/c") && m.get("c") == "b");
+    open_on_c();                             // only C is left: no list
+    s.choices = {four[2]};
+    if (drawn) draw_frame(menu);
+    CHECK(at("pane:One/c") == drawn);
+    if (!drawn) menu.nav(Nav::Accept);
+    CHECK(at("pane:One/c") && m.get("c") == "b");
+    draw_frame(menu);
+    CHECK(drawn_window("##choices") == nullptr);
+  }
+
+  s.choices = four;
+  draw_frame(menu);
+  const ImGuiWindow* rows = drawn_window("##rows");
+  CHECK(rows != nullptr);
+  if (!rows) return;
+  const float x = rows->Pos.x + rows->Size.x - 100.0f, y = rows->Pos.y + 15.0f;
+  click_at(menu, x, y);                      // a double click, and a third one: it is open and stays open
+  CHECK(at("pane:One/c/list"));
+  click_at(menu, x, y);
+  CHECK(at("pane:One/c/list"));
+  click_at(menu, x, y);
+  CHECK(at("pane:One/c/list") && m.get("c") == "b");
+  for (int i = 0; i < 40; ++i) draw_frame(menu);
+  click_at(menu, x, y);                      // later: a click beside it, as before
+  CHECK(at("pane:One/c") && m.get("c") == "b");
+  for (int i = 0; i < 40; ++i) draw_frame(menu);
+  click_at(menu, x, y);                      // opened, and at once a choice: taken
+  click_at(menu, x, drawn_window("##choices")->Pos.y + 4.0f + 15.0f + 96.0f);
+  CHECK(at("pane:One/c") && m.get("c") == "d");
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
 }
 
 // The mouse's way back out of sub pages: "Back" in the head line, the right button, and the entry one is in.
@@ -2960,6 +3109,9 @@ int main() {
   test_notice_text_level();
   test_foot_fits();
   test_choice_list();
+  test_choice_list_small_windows();
+  test_choice_list_covers();
+  test_choice_list_changes();
   test_mouse_way_back();
   test_layout_scale();
   test_waits();
