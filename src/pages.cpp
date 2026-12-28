@@ -377,6 +377,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
 
     // the value
     const ImVec2 va(a.x + label_w, a.y + 2.0f * s), vb(b.x - pad, b.y - 2.0f * s);
+    const ImVec2 ia(va.x + 8.0f * s, a.y), ib(vb.x - 8.0f * s, b.y);   // the words in the frame keep off its edges
     const float fr = t.frame_rounding * s;
     const ImU32 frame = col(t.frame_bg), txt = col(enabled ? t.text : detail::seen_on(t.dim, frame_bg));
     const auto bar = [&](float part, bool empty_too) {   // the slider's and the progress row's
@@ -431,7 +432,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
         case Kind::Slider: {
           const float f = st->max > st->min ? float(m.get_int(st->id) - st->min) / float(st->max - st->min) : 0.0f;
           bar(f, true);
-          detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), txt, m.shown(st->id).c_str(), 0.5f);
+          detail::text_in(dl, ia, ib, txt, m.shown(st->id).c_str(), 0.5f);
           if ((click_l || (enabled && hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))) && ImGui::GetIO().MousePos.x >= va.x) {
             put_cursor(i);
             const float k = std::clamp((ImGui::GetIO().MousePos.x - va.x) / (vb.x - va.x), 0.0f, 1.0f);
@@ -442,8 +443,8 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
         case Kind::KeyBind: {
           dl->AddRectFilled(va, vb, frame, fr);
           const bool capturing = menu.capturing_key() && is_cursor;
-          if (capturing) detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), col(detail::seen_on(t.marker, frame_bg)), "Press a key (Esc cancels)");
-          else detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), txt, m.shown(st->id).c_str());
+          if (capturing) detail::text_in(dl, ia, ib, col(detail::seen_on(t.marker, frame_bg)), "Press a key (Esc cancels)");
+          else detail::text_in(dl, ia, ib, txt, m.shown(st->id).c_str());
           break;
         }
       }
@@ -458,13 +459,13 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
       const float f = r.fraction ? r.fraction() : 0.0f;
       const float full = f > 0.0f ? std::min(f, 1.0f) : 0.0f;   // also for a NaN (0 of 0 bytes)
       bar(full, false);
-      if (r.value) detail::text_in(dl, ImVec2(va.x, a.y), ImVec2(vb.x, b.y), txt, r.value().c_str(), 0.5f);
+      if (r.value) detail::text_in(dl, ia, ib, txt, r.value().c_str(), 0.5f);
     } else if (r.type == Row::Type::Capture) {   // looks like a key row
       dl->AddRectFilled(va, vb, frame, fr);
       const bool waiting = menu.capturing() && is_cursor;
       std::string v = waiting ? r.capture.prompt : r.value ? r.value() : std::string();
       if (v.empty()) v = "(none)";
-      detail::text_in(dl, ImVec2(va.x + 8.0f * s, a.y), ImVec2(vb.x, b.y), waiting ? col(detail::seen_on(t.marker, frame_bg)) : txt, v.c_str());
+      detail::text_in(dl, ia, ib, waiting ? col(detail::seen_on(t.marker, frame_bg)) : txt, v.c_str());
       if (click_l && enabled) {
         put_cursor(i);
         activate(menu, r, 1);
@@ -474,7 +475,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
       if (r.type == Row::Type::Open && v.empty()) v = "Open";
       if (r.type == Row::Type::Open) v += "  >";
       dl->AddRectFilled(va, vb, col(t.frame_bg, enabled ? 1.0f : 0.5f), fr);
-      detail::text_in(dl, va, vb, txt, v.c_str(), 0.5f);
+      detail::text_in(dl, ia, ib, txt, v.c_str(), 0.5f);
       if (click_l && enabled) {
         put_cursor(i);
         activate(menu, r, 1);

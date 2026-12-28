@@ -2355,6 +2355,59 @@ static void test_mouse_way_back() {
   ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
 }
 
+// The words in a row's frame keep off its edges, however long they are; short ones are where they were, in the middle.
+static void test_long_values_in_frames() {
+  Model m;
+  const std::string longest(165, 'H');
+  m.add({"n", " ", "", Kind::Slider, "50", {}, 0, 100, 5, longest, When::Now, "", "", nullptr});
+  m.add({"k", " ", "", Kind::KeyBind, longest, {}, 0, 0, 1, "", When::Now, "", "", nullptr});
+  std::string value;
+  int kind = 0;
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [&] {
+    Row open = Row::open_page(" ", [] { return nullptr; });
+    open.value = [&] { return value; };
+    const Row all[] = {Row::action(" ", value, [] {}), open, Row::progress(" ", [] { return 0.0f; }, [&] { return value; }),
+                       Row::capturing(" ", [&] { return value; }, Capture()), Row::setting("n"), Row::setting("k")};
+    return std::vector<Row>{all[kind]};
+  });
+  menu.open();
+  ImGuiIO& io = ImGui::GetIO();
+  io.AddMousePosEvent(-100.0f, -100.0f);
+  for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(1280, 800), ImVec2(1920, 1080)})
+    for (const float at_720 : {18.0f, 20.0f, 22.0f, 27.0f})
+      for (kind = 0; kind < 6; ++kind)
+        for (const std::string& words : {longest, std::string("HH")}) {
+          const float s = layout_scale(display), size = std::floor(at_720 * s);
+          value = words;
+          float left = 1e9f, right = -1e9f;
+          for (int i = 0; i < 2; ++i) {
+            io.DisplaySize = display;
+            io.DeltaTime = 1.0f / 60.0f;
+            Frame f;
+            f.display = display;
+            ImGui::NewFrame();
+            ImGui::PushFont(nullptr, size);
+            menu.draw(f);
+            const ImFontGlyph* h = ImGui::GetFontBaked()->FindGlyph('H');
+            const float k = size / ImGui::GetFontBaked()->Size;
+            if (i == 1) {
+              for (const ImDrawVert& v : drawn_window("##rows")->DrawList->VtxBuffer)
+                if (v.uv.x == h->U0 && v.uv.y == h->V0) {
+                  left = std::min(left, v.pos.x - h->X0 * k);
+                  right = std::max(right, v.pos.x + (h->X1 - h->X0) * k);
+                }
+            }
+            ImGui::PopFont();
+            ImGui::Render();
+          }
+          const ImGuiWindow* rows = drawn_window("##rows");
+          const float from = rows->Pos.x + menu.theme().label_width * s, to = rows->Pos.x + rows->Size.x - 8.0f * s;   // the frame
+          CHECK(left < right && left >= from + 8.0f * s - 1.5f && right <= to - 8.0f * s + 0.5f);
+          if (words.size() == 2 && (kind == 0 || kind == 2)) CHECK(std::fabs((left + right - from - to) * 0.5f) <= size * 0.2f);
+        }
+}
+
 // Setting::waits: the star follows the host's answer, apply runs both ways.
 static void test_waits() {
   std::string applied;
@@ -3108,6 +3161,7 @@ int main() {
   test_notice_picture_fades();
   test_notice_text_level();
   test_foot_fits();
+  test_long_values_in_frames();
   test_choice_list();
   test_choice_list_small_windows();
   test_choice_list_covers();
