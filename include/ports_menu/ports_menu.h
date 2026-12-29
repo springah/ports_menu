@@ -496,8 +496,8 @@ struct ListItem {
   Icon icon;                // optional
   bool done = false;        // shown with a check mark; not done = dimmed
   // Optional: a second, dimmer line under the title (its translation, say). When any item has one, every row of the list
-  // is as high as two lines, and the box under the list grows to fit its longest item (a second line of `detail` goes
-  // after a line break), up to about half of the page.
+  // is as high as two lines. (The box under the list grows to fit its longest item, with or without second lines, up to
+  // about half of the page; a second line of `detail` goes after a line break.)
   std::string second;
 };
 class ListPage final : public Page {

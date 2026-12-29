@@ -1612,6 +1612,27 @@ static void test_two_line_list() {
   draw_frame(old);
   draw_frame(old);
   CHECK(plain == 1);
+  // no second lines at all: the box grows just the same when its text needs more than the usual height
+  Menu tall(m, nullptr, Hooks());
+  tall.add_page("List", std::make_unique<ListPage>("List", nullptr, [] {
+    std::vector<ListItem> v(2);
+    v[0].title = "a";
+    v[1].title = "b";
+    v[1].detail = "1\n2\n3\n4\n5\n6";
+    return v;
+  }));
+  tall.open();
+  tall.nav(Nav::Right);
+  draw_frame(tall);
+  draw_frame(tall);
+  box = drawn_window("##detail");
+  const float before = box ? box->Size.y : 0.0f;
+  CHECK(before > 92.0f);
+  tall.nav(Nav::Down);
+  draw_frame(tall);
+  draw_frame(tall);
+  box = drawn_window("##detail");
+  CHECK(box && box->Size.y == before && box->ScrollMax.y == 0.0f);
 }
 
 static void test_layout_scale() {

@@ -741,10 +741,10 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
   if (any_second) row_h = std::max(row_h, two_lines + 10.0f * s);
   const float icon = 32.0f * s, big = 64.0f * s;
 
-  // the box under the list; with second lines as high as its longest item needs, so the list keeps its height as the
-  // selection moves
+  // the box under the list: as high as its longest item needs (a large text needs more than the usual height), so the list
+  // keeps its height as the selection moves
   float desc_h = 92.0f * s;
-  if (any_second) {
+  {
     const ImGuiStyle& st = ImGui::GetStyle();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     float need = 0.0f;
