@@ -1886,6 +1886,77 @@ static void test_notice_text_level() {
   CHECK(higher >= 24);
 }
 
+// What a notice's box is drawn with, read from what is handed to the renderer: the colours (without their alpha) of its
+// letters and of its plain areas and lines, and where the letters are, from the box's own top left corner.
+struct NoticeInk {
+  ImVec2 box = ImVec2(0, 0);
+  std::vector<uint32_t> letters, areas;
+  float left = 1e9f, right = -1e9f, top = 1e9f, bottom = -1e9f;
+  static uint32_t rgb(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c) & 0x00FFFFFFu; }
+  static bool has(const std::vector<uint32_t>& in, const ImVec4& c) { return std::count(in.begin(), in.end(), rgb(c)) != 0; }
+};
+static NoticeInk notice_ink(const char* window) {
+  NoticeInk ink;
+  const ImGuiWindow* w = drawn_window(window);
+  CHECK(w != nullptr);
+  if (!w) return ink;
+  ink.box = w->Size;
+  const ImVec2 white = ImGui::GetIO().Fonts->TexUvWhitePixel;
+  const ImDrawList& dl = *w->DrawList;
+  for (const ImDrawCmd& cmd : dl.CmdBuffer)
+    for (unsigned i = 0; i + 2 < cmd.ElemCount; i += 3) {
+      const ImDrawVert* v[3];
+      for (unsigned k = 0; k < 3; ++k) v[k] = &dl.VtxBuffer[int(cmd.VtxOffset) + dl.IdxBuffer[int(cmd.IdxOffset + i + k)]];
+      // (a line's ends come from the atlas too, but as strips far narrower than a letter)
+      const bool letter = std::max({v[0]->uv.y, v[1]->uv.y, v[2]->uv.y}) - std::min({v[0]->uv.y, v[1]->uv.y, v[2]->uv.y}) > 0.0f &&
+                          v[0]->uv.x != white.x && v[0]->pos.x > w->Pos.x + 4.0f && v[0]->pos.y > w->Pos.y + 4.0f &&
+                          v[0]->pos.x < w->Pos.x + w->Size.x - 4.0f && v[0]->pos.y < w->Pos.y + w->Size.y - 4.0f;
+      (letter ? ink.letters : ink.areas).push_back(v[0]->col & 0x00FFFFFFu);
+      if (!letter) continue;
+      for (const ImDrawVert* p : v) {
+        ink.left = std::min(ink.left, p->pos.x - w->Pos.x);
+        ink.right = std::max(ink.right, p->pos.x - w->Pos.x);
+        ink.top = std::min(ink.top, p->pos.y - w->Pos.y);
+        ink.bottom = std::max(ink.bottom, p->pos.y - w->Pos.y);
+      }
+    }
+  return ink;
+}
+
+// Notices have the menu's look: its background, its blue for the outline and the heading, its text colour for the rest.
+static void test_notice_look() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  const auto same = [](const ImVec4& a, const ImVec4& b) { return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w; };
+  CHECK(same(Theme().notice_border, Theme().accent) && same(Theme().notice_title, Theme().accent));
+  const auto look = [&](const char* title, const char* body, const Theme& theme) {
+    Menu menu(m, nullptr, Hooks(), theme);
+    menu.notice(title, body, Icon(), 4.0f);
+    for (const double time : {10.0, 10.0, 11.0, 11.0}) draw_frame(menu, time);
+    return notice_ink("##pmenu_notice0");
+  };
+  Theme theme;
+  const NoticeInk both = look("HHH", "HHH", theme);
+  CHECK(NoticeInk::has(both.letters, theme.notice_title) && NoticeInk::has(both.letters, theme.text));
+  CHECK(NoticeInk::has(both.areas, theme.notice_border) && NoticeInk::has(both.areas, theme.window_bg));
+  CHECK(!NoticeInk::has(both.letters, theme.marker) && !NoticeInk::has(both.areas, theme.marker));
+  // a heading alone; a body alone, which is one clean line as high as that: no blank line over it
+  const NoticeInk heading = look("HHH", "", theme), body = look("", "HHH", theme);
+  CHECK(NoticeInk::has(heading.letters, theme.notice_title) && !NoticeInk::has(heading.letters, theme.text));
+  CHECK(NoticeInk::has(body.letters, theme.text) && !NoticeInk::has(body.letters, theme.notice_title));
+  CHECK(body.box.y == heading.box.y && body.top == heading.top && body.bottom == heading.bottom && body.box.y < both.box.y);
+  CHECK(std::fabs(body.top - (body.box.y - body.bottom)) <= 3.0f);   // as much room over the letters as under them
+  // a host's own two colours
+  theme.notice_border = ImVec4(1.0f, 0.0f, 1.0f, 1.0f);
+  theme.notice_title = ImVec4(0.0f, 1.0f, 0.0f, 1.0f);
+  const NoticeInk own = look("HHH", "HHH", theme);
+  CHECK(NoticeInk::has(own.letters, theme.notice_title) && NoticeInk::has(own.areas, theme.notice_border));
+  // a heading too close to the background is moved until it can be read
+  theme.notice_title = theme.window_bg;
+  const NoticeInk lost = look("HHH", "", theme);
+  CHECK(!lost.letters.empty() && !NoticeInk::has(lost.letters, theme.window_bg));
+}
+
 // The status line by the buttons and the hint line under them, read back from the letters that are drawn: nothing past the
 // window's edge, the end of a long sentence still there, and a clear gap before the footer text.
 static void test_foot_fits() {
@@ -3234,6 +3305,7 @@ int main() {
   test_notice_places();
   test_notice_picture_fades();
   test_notice_text_level();
+  test_notice_look();
   test_foot_fits();
   test_long_values_in_frames();
   test_choice_list();

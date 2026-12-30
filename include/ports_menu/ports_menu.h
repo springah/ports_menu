@@ -557,9 +557,13 @@ struct Theme {
   ImVec4 border_col = ImVec4(0.43f, 0.43f, 0.50f, 0.50f);
   ImVec4 text = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
   ImVec4 dim = ImVec4(0.50f, 0.50f, 0.50f, 1.00f);
-  ImVec4 marker = ImVec4(1.0f, 0.82f, 0.35f, 1.0f);       // gold: "new", "next start", a notice's title
+  ImVec4 marker = ImVec4(1.0f, 0.82f, 0.35f, 1.0f);       // gold, inside the menu only: "new", "next start", a row that waits
   ImVec4 good = ImVec4(0.55f, 0.9f, 0.6f, 1.0f);
   ImVec4 bad = ImVec4(1.0f, 0.45f, 0.4f, 1.0f);
+  // Notices have the menu's look: its background, border, rounding and text. These two are the colour of `accent`; a host
+  // with an accent of its own sets them as well. (The heading is moved towards white or black where it could not be read.)
+  ImVec4 notice_border = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
+  ImVec4 notice_title = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
   float notice_width = 500.0f;
   float notice_seconds = 4.0f;
 };

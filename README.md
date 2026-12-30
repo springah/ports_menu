@@ -106,7 +106,9 @@ More that a host can use:
   `Row::progress` is a bar with an optional text on it. The room for the help fits the longest help of the page, from
   two lines to six, so the rows do not move with the cursor.
 - **Notices.** `Menu::notice_at` puts them at the top centre (the default) or in a corner. `Hooks::notice_shown` is
-  called once for each when it first appears; at most three are up at a time and the others wait.
+  called once for each when it first appears; at most three are up at a time and the others wait. They have the menu's look;
+  `Theme::notice_border` and `Theme::notice_title` are the colours of the outline and the heading. The heading or the text
+  may be left out.
 - **Pages that ask.** `AskPage` is a title, a few lines of text and one to three buttons, the cursor on the safe one.
   The page closes and then the button's function runs:
 

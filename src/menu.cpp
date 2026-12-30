@@ -235,7 +235,7 @@ void Menu::notice(std::string title, std::string body, Icon icon, float seconds)
   n.body = std::move(body);
   n.icon = icon;
   n.seconds = seconds > 0.0f ? seconds : theme_.notice_seconds;
-  log("notice: " + n.title);
+  log("notice: " + (n.title.empty() ? n.body : n.title));
   notices_.push_back(std::move(n));
 }
 
@@ -970,8 +970,11 @@ void Menu::draw_notices(const Frame& f) {
   int k = 0;
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.window_rounding * s);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.window_padding.x * s, t.window_padding.y * s * 0.8f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, t.border);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, t.window_bg);
-  ImGui::PushStyleColor(ImGuiCol_Border, t.marker);
+  ImGui::PushStyleColor(ImGuiCol_Border, t.notice_border);
+  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+  const ImVec4 heading = detail::seen_on(t.notice_title, t.window_bg);
   for (auto& n : notices_) {
     if (n.t0 < 0.0) continue;
     const float age = float(now_ - n.t0);
@@ -988,12 +991,14 @@ void Menu::draw_notices(const Frame& f) {
                      ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // over the menu too
     const float icon = 56.0f * s;
+    const bool titled = !n.title.empty() || n.body.empty();   // without a heading the text begins at the top
     if (n.icon.valid()) {
       // the picture and the text share one middle: the lower of the two moves down, by whole pixels
       const ImVec2 gap = ImGui::GetStyle().ItemSpacing;
-      float text_h = ImGui::GetTextLineHeight();
+      float text_h = titled ? ImGui::GetTextLineHeight() : 0.0f;
+      if (titled && !n.body.empty()) text_h += gap.y;
       if (!n.body.empty())
-        text_h += gap.y + ImGui::CalcTextSize(n.body.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x - icon - gap.x).y;
+        text_h += ImGui::CalcTextSize(n.body.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x - icon - gap.x).y;
       const float picture_down = std::round(std::max(text_h - icon, 0.0f) * 0.5f);
       const float text_down = std::round(std::max(icon - text_h, 0.0f) * 0.5f);
       ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1005,7 +1010,7 @@ void Menu::draw_notices(const Frame& f) {
       ImGui::SetCursorPosY(ImGui::GetCursorPosY() + text_down);
     }
     ImGui::BeginGroup();
-    ImGui::TextColored(t.marker, "%s", n.title.c_str());
+    if (titled) ImGui::TextColored(heading, "%s", n.title.c_str());
     if (!n.body.empty()) {
       ImGui::PushTextWrapPos(0.0f);
       ImGui::TextUnformatted(n.body.c_str());
@@ -1016,8 +1021,8 @@ void Menu::draw_notices(const Frame& f) {
     ImGui::End();
     ImGui::PopStyleVar();
   }
-  ImGui::PopStyleColor(2);
-  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(3);
+  ImGui::PopStyleVar(3);
   for (const auto& n : first_shown) hooks_.notice_shown(n.first, n.second);   // last: the host may send another one
 }
 
