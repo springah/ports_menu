@@ -13,6 +13,8 @@
 
 namespace testhost {
 
+pmenu::NoticeAt notice_place(const std::string& word);   // "top" (and anything else), "bottom", "top_left" ... "bottom_right"
+
 struct Host {
   explicit Host(const std::string& ini_path);
   void build_menu();

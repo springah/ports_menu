@@ -29,15 +29,16 @@ std::vector<std::string> held_buttons(const RawInput& in) {
 constexpr int kAwards = 24;
 int award_points(int i) { return 10 + (i % 4) * 10; }
 std::string award_title(int i) { return "Stand-in award " + std::to_string(i + 1); }
+}  // namespace
 
 NoticeAt notice_place(const std::string& v) {
   return v == "top_left"       ? NoticeAt::TopLeft
          : v == "top_right"    ? NoticeAt::TopRight
          : v == "bottom_left"  ? NoticeAt::BottomLeft
          : v == "bottom_right" ? NoticeAt::BottomRight
+         : v == "bottom"       ? NoticeAt::BottomCentre
                                : NoticeAt::TopCentre;
 }
-}  // namespace
 
 Host::Host(const std::string& ini_path) {
   auto add = [&](Setting s) {
@@ -209,7 +210,9 @@ void Host::build_menu() {
   hooks.quit = [this] { quit = true; };
   hooks.log = [this](const std::string& l) { log.push_back(l); };
   hooks.closed = [this] { log.push_back("host told: menu gone"); };
-  hooks.notice_shown = [this](const std::string& title, const std::string&) { log.push_back("host told: on screen: " + title); };
+  hooks.notice_shown = [this](const std::string& title, const std::string& body) {
+    log.push_back("host told: on screen: " + (title.empty() ? body : title));
+  };
   Theme theme;
   if (light_theme) {
     theme.window_bg = ImVec4(0.93f, 0.93f, 0.92f, 0.97f);

@@ -1,0 +1,117 @@
+# Notices without a heading, at places of their own, notices that stay, and other words in one that is up. The menu is not
+# opened before the end.
+size 1280 720
+expect draws no
+# the first thing of a run: a text at the top centre that is too long for a line, a path without a space in it too
+notice-at top first "" "The song could not be read:\nC:\Games\Stand-in\A_folder_with_a_long_name_and_no_spaces_in_it\Another_one_that_goes_on_for_a_while\song_number_one.ogg" 10
+expect open no
+expect owns no
+expect draws yes
+shot w720_path_never_opened
+wait 11
+expect draws no
+# three lines at the top centre, two at the bottom centre, a count at the bottom left, awards at their own place
+keep bottom_left count "" "Preparing shaders: 9 of 1056"
+expect log-count "notice: Preparing shaders: 9 of 1056 (stays)" 1
+expect log-count "host told: on screen: Preparing shaders" 1
+shot w720_count
+notice-at top start "" "First start on this PC.\nThe pictures of the game are prepared once,\nwhich takes a minute or two." 10
+notice-at bottom line "" "The other player has left the race.\nThe race goes on without them." 10
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+text count "" "Preparing shaders: 412 of 1056"
+expect log "text of count: changed"
+expect log-count "notice: Preparing shaders" 1
+expect log-count "host told: on screen: Preparing shaders" 1
+shot w720_all_places
+# other words start the time of a timed one again: nine seconds later it is still there, and then it goes
+wait 8
+text line "" "The other player is back."
+wait 9
+expect draws yes
+text line "" "Three to go.\nThe same box, a third text."
+expect log-count "text of line: changed" 2
+shot w720_bottom_line_after_18_seconds
+wait 11
+text line "" "Too late"
+expect log "text of line: no such notice"
+# the count stays until it is dropped; then its handle is no more
+text count "" "Preparing shaders: 1056 of 1056"
+shot w720_count_stays
+drop count
+expect log "notice: Preparing shaders: 1056 of 1056 (taken down)"
+expect draws yes
+text count "" "Too late"
+expect log "text of count: no such notice"
+wait 1
+expect draws no
+drop count
+drop nobody
+expect draws no
+# dropped and kept again at once
+keep bottom_left count "" "Preparing shaders: 1 of 2"
+drop count
+keep bottom_left count "" "Preparing shaders: 2 of 2"
+wait 1
+shot w720_kept_again
+drop count
+wait 1
+# one that stays with a heading; at the bottom centre alone
+keep bottom race "Race paused" "The other player's connection is slow."
+shot w720_stays_with_heading
+drop race
+wait 1
+keep bottom race "" "Waiting for the other player"
+shot w720_stays_bottom_centre
+drop race
+wait 1
+# one that stays and timed ones in the same corner: it is nearest the edge, whichever came first
+notice-at bottom_right one "Award unlocked" "Stand-in award 4    20 G" 8 icon
+keep bottom_right stays "" "Preparing shaders: 412 of 1056"
+notice-at bottom_right two "Settings not saved" "Could not write the settings file (a stand-in message)." 8
+shot w720_corner_shared
+drop stays
+wait 9
+expect draws no
+# the other sizes
+size 1280 800
+keep bottom_left count "" "Preparing shaders: 412 of 1056"
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+notice "Only a heading"
+shot deck_notices
+notice-at top_right line "" "One line"
+size 1920 1080
+frames 2
+shot w1080_notices
+size 3840 2160
+frames 2
+shot w2160_notices
+wait 5
+text-size largest
+size 1280 720
+notice-at bottom line "" "The other player has left the race.\nThe race goes on without them." 10
+notice-at top start "" "First start on this PC.\nThe pictures of the game are prepared once,\nwhich takes a minute or two." 10
+shot w720_largest_text
+# too wide to stand side by side: one goes over the other
+notice-at bottom_right award "Award unlocked" "Stand-in award 4    20 G" 5 icon
+shot w720_largest_text_beside
+text-size normal
+wait 11
+# a host's own light colours; the menu is built again, so what was up is gone
+theme light
+expect draws no
+keep bottom_left count "" "Preparing shaders: 412 of 1056"
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+shot light_notices
+theme default
+# over the open menu
+keep bottom_left count "" "Preparing shaders: 412 of 1056"
+open
+notice-at bottom line "" "The other player has left the race.\nThe race goes on without them." 10
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+shot w720_over_the_menu
+close
+expect draws yes
+expect owns no
+drop count
+wait 11
+expect draws no

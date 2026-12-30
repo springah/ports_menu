@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -89,6 +90,21 @@ struct Runner {
   // what the script holds down now
   pmenu::Pad pad;
   std::vector<ImGuiKey> keys;
+  std::map<std::string, int> notices;   // the handles, by the script's own names
+
+  pmenu::Icon icon(const std::string& word) const {   // "icon": a picture for a notice; anything else: none
+    pmenu::Icon i;
+    if (word != "icon") return i;
+    i.texture = (ImTextureID)(uintptr_t)&host->icons;
+    i.uv0 = ImVec2(0.25f, 0.0f);
+    i.uv1 = ImVec2(0.375f, 0.125f);
+    return i;
+  }
+  // "\n" in a script is a line break.
+  static std::string broken(std::string s) {
+    for (size_t at; (at = s.find("\\n")) != std::string::npos;) s.replace(at, 2, "\n");
+    return s;
+  }
 
   pmenu::RawInput input() {
     pmenu::RawInput in;
@@ -214,14 +230,21 @@ struct Runner {
     } else if (c == "wait") {
       frames((int)(std::atof(arg(1).c_str()) * 60.0));
     } else if (c == "notice") {
-      pmenu::Icon icon;
-      if (arg(3) == "icon") {
-        icon.texture = (ImTextureID)(uintptr_t)&host->icons;
-        icon.uv0 = ImVec2(0.25f, 0.0f);
-        icon.uv1 = ImVec2(0.375f, 0.125f);
-      }
-      host->menu->notice(arg(1), arg(2), icon);
+      host->menu->notice(arg(1), broken(arg(2)), icon(arg(3)));
       frames(20);
+    } else if (c == "notice-at") {   // notice-at <place> <name> <title> <text> [seconds] [icon]: the name is for text and drop
+      notices[arg(2)] = host->menu->notice_in(testhost::notice_place(arg(1)), arg(3), broken(arg(4)), icon(arg(6)), (float)std::atof(arg(5).c_str()));
+      frames(20);
+    } else if (c == "keep") {   // keep <place> <name> <title> <text> [icon]: one that stays
+      notices[arg(2)] = host->menu->notice_keep(testhost::notice_place(arg(1)), arg(3), broken(arg(4)), icon(arg(5)));
+      frames(20);
+    } else if (c == "text") {   // text <name> <title> <text>: other words in it
+      const bool there = host->menu->notice_text(notices[arg(1)], arg(2), broken(arg(3)));
+      host->log.push_back("text of " + arg(1) + (there ? ": changed" : ": no such notice"));
+      frames(1);
+    } else if (c == "drop") {   // drop <name>
+      host->menu->notice_drop(notices[arg(1)]);
+      frames(1);
     } else if (c == "legacy-key") {
       pmenu::set_legacy_key(key_by_name(arg(1)));
     } else if (c == "icons") {
@@ -262,6 +285,7 @@ struct Runner {
       if (k == "open") check(host->menu->is_open() == yes(2), what + all, host->menu->is_open() ? "open" : "closed");
       else if (k == "paused") check(host->paused == yes(2), what + all, host->paused ? "paused" : "running");
       else if (k == "owns") check(host->menu->owns_input() == yes(2), what + all, host->menu->owns_input() ? "yes" : "no");
+      else if (k == "draws") check(host->menu->wants_draw() == yes(2), what + all, host->menu->wants_draw() ? "yes" : "no");
       else if (k == "quit") check(host->quit == yes(2), what + all, host->quit ? "yes" : "no");
       else if (k == "value") check(host->model.get(arg(2)) == arg(3), what + all, host->model.get(arg(2)));
       else if (k == "applied") check(host->applied[arg(2)] == arg(3), what + all, host->applied[arg(2)]);

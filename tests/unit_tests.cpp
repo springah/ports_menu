@@ -1957,6 +1957,337 @@ static void test_notice_look() {
   CHECK(!lost.letters.empty() && !NoticeInk::has(lost.letters, theme.window_bg));
 }
 
+// The box a notice is in, by the number of its window; and how bright it is drawn (0 to 1; -1: it is not there).
+static ImRect notice_box(int slot) {
+  const ImGuiWindow* w = drawn_window(("##pmenu_notice" + std::to_string(slot)).c_str());
+  return w ? w->Rect() : ImRect();
+}
+static float notice_alpha(int slot, const Menu& menu) {
+  const ImGuiWindow* w = drawn_window(("##pmenu_notice" + std::to_string(slot)).c_str());
+  if (!w || w->Hidden || w->DrawList->VtxBuffer.Size == 0) return -1.0f;
+  const ImDrawList& dl = *w->DrawList;
+  return float(dl.VtxBuffer[dl.IdxBuffer[0]].col >> IM_COL32_A_SHIFT) / 255.0f / menu.theme().window_bg.w;
+}
+static bool about(float a, float b) { return std::fabs(a - b) < 0.02f; }
+
+// A notice that stays: from its handle to its end.
+static void test_notice_stays() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Hooks h;
+  std::vector<std::string> shown, log;
+  int paused = 0;
+  h.set_paused = [&](bool) { ++paused; };
+  h.log = [&](const std::string& line) { log.push_back(line); };
+  h.notice_shown = [&](const std::string& title, const std::string& body) { shown.push_back(title + "/" + body); };
+  auto menu = std::make_unique<Menu>(m, nullptr, h);
+  const int count = menu->notice_keep(NoticeAt::BottomLeft, "", "9 of 10");
+  CHECK(count != 0 && menu->wants_draw() && !menu->owns_input());
+  CHECK(shown.empty() && log.back() == "notice: 9 of 10 (stays)");
+  draw_frame(*menu, 10.0);
+  CHECK((shown == std::vector<std::string>{"/9 of 10"}));
+  draw_frame(*menu, 10.125);
+  CHECK(about(notice_alpha(0, *menu), 0.5f));   // comes as a timed one does
+  draw_frame(*menu, 11.0);
+  const ImRect nine = notice_box(0);
+  CHECK(nine.Min.x == 12.0f && nine.Max.y == 708.0f && nine.GetWidth() < 200.0f);   // bottom left; as wide as its text
+  // other words, also every frame: no fade, no hook, no line in the log; the box grows at once and does not shrink again
+  const size_t lines = log.size();
+  CHECK(menu->notice_text(count, "", "10000 of 10000"));
+  draw_frame(*menu, 11.1);
+  const ImRect wide = notice_box(0);
+  CHECK(wide.GetWidth() > nine.GetWidth() && about(notice_alpha(0, *menu), 1.0f));
+  for (int i = 0; i < 5; ++i) {
+    CHECK(menu->notice_text(count, "", "1"));
+    draw_frame(*menu, 12.0 + i);
+    CHECK(notice_box(0).GetWidth() == wide.GetWidth() && notice_box(0).Min.x == wide.Min.x);
+  }
+  CHECK(log.size() == lines && shown.size() == 1);
+  // it does not go by itself, and opening and closing the menu is nothing to it
+  menu->open();
+  draw_frame(*menu, 5000.0);
+  menu->close();
+  draw_frame(*menu, 5001.0);
+  CHECK(menu->wants_draw() && about(notice_alpha(0, *menu), 1.0f));
+  CHECK(paused == 2);   // the menu's own two
+  // dropped: it fades, then nothing is left to draw; its handle is gone from the call on
+  menu->notice_drop(count);
+  CHECK(log.back() == "notice: 1 (taken down)");
+  CHECK(menu->wants_draw() && !menu->notice_text(count, "", "again"));
+  draw_frame(*menu, 5002.0);
+  CHECK(about(notice_alpha(0, *menu), 1.0f));   // from now on, however long ago the last picture was
+  menu->notice_drop(count);                      // twice: nothing
+  draw_frame(*menu, 5002.2);
+  CHECK(about(notice_alpha(0, *menu), 0.5f) && menu->wants_draw());
+  draw_frame(*menu, 5002.5);
+  CHECK(!menu->wants_draw());
+  // handles nobody has
+  const size_t before = log.size();
+  for (const int none : {0, -1, count, 12345}) {
+    menu->notice_drop(none);
+    CHECK(!menu->notice_text(none, "a", "b"));
+  }
+  CHECK(log.size() == before && !menu->wants_draw());
+  // dropped before anybody saw it: it was never there
+  menu->notice_drop(menu->notice_keep(NoticeAt::BottomLeft, "", "gone"));
+  CHECK(!menu->wants_draw());
+  // dropped half way in: it goes from as bright as it is
+  const int brief = menu->notice_keep(NoticeAt::BottomLeft, "", "brief");
+  draw_frame(*menu, 6000.0);
+  draw_frame(*menu, 6000.125);
+  menu->notice_drop(brief);
+  draw_frame(*menu, 6000.13);
+  CHECK(about(notice_alpha(0, *menu), 0.5f));
+  draw_frame(*menu, 6000.33);
+  CHECK(about(notice_alpha(0, *menu), 0.25f));
+  // a new one at once: another handle; it stands beside the old one, and is at the edge once that is gone
+  const int next = menu->notice_keep(NoticeAt::BottomLeft, "", "next");
+  CHECK(next != brief && next != 0);
+  draw_frame(*menu, 6000.4);
+  CHECK(notice_box(1).GetHeight() > 0.0f && notice_box(1).Max.y == notice_box(0).Min.y - 8.0f);
+  draw_frame(*menu, 6001.0);
+  CHECK(notice_box(1).Max.y == 708.0f && !drawn_window("##pmenu_notice0"));
+  CHECK((shown == std::vector<std::string>{"/9 of 10", "/brief", "/next"}));
+  // gone with the menu while it is up
+  menu.reset();
+  ImGui::NewFrame();
+  ImGui::Render();
+}
+
+// Each place has a row of its own: the ones that stay first, whenever they came, then the timed ones, three at a time.
+static void test_notice_own_places() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Hooks h;
+  std::vector<std::string> shown;
+  h.notice_shown = [&](const std::string& title, const std::string& body) { shown.push_back(title + body); };
+  Menu menu(m, nullptr, h);
+  menu.notice_at = NoticeAt::BottomRight;
+  // the windows are numbered in the order the notices are shown in
+  for (const char* n : {"a0", "a1", "a2", "a3"}) menu.notice(n, "text", Icon(), 5.0f);   // the fourth waits
+  menu.notice_in(NoticeAt::BottomCentre, "", "b3", Icon(), 5.0f);
+  menu.notice_in(NoticeAt::TopCentre, "", "c4", Icon(), 5.0f);
+  menu.notice_keep(NoticeAt::BottomLeft, "", "d5");
+  menu.notice_keep(NoticeAt::BottomRight, "d6", "with a heading");
+  menu.notice_keep(NoticeAt::BottomRight, "", "d7\ntwo lines");
+  menu.notice_keep(NoticeAt::BottomCentre, "", "d8");
+  for (int i = 0; i < 6; ++i) menu.notice_keep(NoticeAt::TopLeft, "", "e");   // no end to those that stay
+  draw_frame(menu, 10.0);
+  draw_frame(menu, 11.0);
+  CHECK(shown.size() == 15 && std::count(shown.begin(), shown.end(), "a3text") == 0);
+  std::vector<ImRect> at;
+  for (int i = 0; i < 15; ++i) at.push_back(notice_box(i));
+  const auto middle = [](const ImRect& r) { return std::fabs(r.GetCenter().x - 640.0f) <= 1.0f; };
+  // bottom right: d6 at the edge, d7 on it, then the timed a0, a1, a2
+  CHECK(at[6].Max.y == 708.0f && at[6].Max.x == 1268.0f && at[7].Max.y == at[6].Min.y - 8.0f && at[7].Max.x == 1268.0f);
+  CHECK(at[0].Max.y == at[7].Min.y - 8.0f && at[1].Max.y == at[0].Min.y - 8.0f && at[2].Max.y == at[1].Min.y - 8.0f);
+  // the bottom's middle: the one that stays, and over it the timed one, which came first; the top's middle, bottom left, top left
+  CHECK(at[8].Max.y == 708.0f && middle(at[8]) && at[3].Max.y == at[8].Min.y - 8.0f && middle(at[3]));
+  CHECK(at[4].Min.y == 12.0f && middle(at[4]));
+  CHECK(at[5].Min.x == 12.0f && at[5].Max.y == 708.0f);
+  CHECK(at[9].Min.x == 12.0f && at[9].Min.y == 12.0f && at[14].Min.y > at[13].Max.y);
+  for (size_t i = 0; i < at.size(); ++i)
+    for (size_t k = 0; k < i; ++k) CHECK(at[i].GetArea() > 0.0f && !at[i].Overlaps(at[k]));
+  // notice_at moves the ones without a place of their own, and only them; it may be the bottom's middle too
+  menu.notice_at = NoticeAt::BottomCentre;
+  draw_frame(menu, 11.5);
+  CHECK(middle(notice_box(0)) && middle(notice_box(3)) && notice_box(6).Max.x == 1268.0f && notice_box(8).Max.y == 708.0f);
+  for (int i = 0; i < 15; ++i)
+    for (int k = 0; k < i; ++k) CHECK(!notice_box(i).Overlaps(notice_box(k)));
+  // (a box at the bottom's middle that reaches as far as the one bottom right goes over it)
+  CHECK(notice_box(0).Max.x > notice_box(6).Min.x && notice_box(0).Max.y <= notice_box(6).Min.y - 8.0f);
+  // the timed ones go by themselves, the waiting one gets its turn, the others stay
+  draw_frame(menu, 15.5);
+  draw_frame(menu, 15.6);
+  CHECK(shown.size() == 16 && shown.back() == "a3text");
+  draw_frame(menu, 21.0);
+  CHECK(notice_box(6).Max.y == 708.0f && notice_box(8).Max.y == 708.0f && !drawn_window("##pmenu_notice3"));
+}
+
+// Other words in a timed notice: its time starts again, without a new fade.
+static void test_notice_text_again() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Hooks h;
+  int shown = 0;
+  h.notice_shown = [&](const std::string&, const std::string&) { ++shown; };
+  Menu menu(m, nullptr, h);
+  const int line = menu.notice_in(NoticeAt::BottomCentre, "", "one", Icon(), 2.0f);
+  CHECK(line != 0 && menu.notice_text(line, "", "not shown yet"));
+  draw_frame(menu, 10.0);
+  draw_frame(menu, 11.0);
+  CHECK(menu.notice_text(line, "", "two\nlines"));
+  draw_frame(menu, 11.0);
+  CHECK(about(notice_alpha(0, menu), 1.0f));
+  draw_frame(menu, 12.5);                       // past its first two seconds
+  CHECK(about(notice_alpha(0, menu), 1.0f));
+  draw_frame(menu, 12.8);                       // half way out: it comes back from there
+  CHECK(about(notice_alpha(0, menu), 0.5f));
+  CHECK(menu.notice_text(line, "", "two\nlines"));   // the same words count as well
+  draw_frame(menu, 12.8);
+  CHECK(about(notice_alpha(0, menu), 0.5f));
+  draw_frame(menu, 12.9);
+  CHECK(about(notice_alpha(0, menu), 0.9f));
+  draw_frame(menu, 14.3);
+  CHECK(about(notice_alpha(0, menu), 1.0f) && shown == 1);
+  draw_frame(menu, 14.9);
+  CHECK(!menu.wants_draw() && !menu.notice_text(line, "", "too late") && !menu.wants_draw());
+  // a timed one can be dropped too
+  const int other = menu.notice("Heading", "text");
+  draw_frame(menu, 20.0);
+  draw_frame(menu, 21.0);
+  menu.notice_drop(other);
+  CHECK(!menu.notice_text(other, "a", "b"));
+  draw_frame(menu, 21.0);
+  draw_frame(menu, 21.2);
+  CHECK(about(notice_alpha(0, menu), 0.5f));
+  draw_frame(menu, 21.5);
+  CHECK(!menu.wants_draw());
+}
+
+// Other words before every picture, from the first one on: it comes up all the same, and goes at its time after the last ones.
+static void test_notice_text_every_picture() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  for (const double step : {1.0 / 60.0, 0.1, 0.3}) {   // also where a picture takes longer than the fade
+    Menu menu(m, nullptr, Hooks());
+    const int line = menu.notice("", "0", Icon(), 2.0f);
+    double time = 10.0;
+    float before = 0.0f;
+    for (int i = 0; time < 15.0; ++i, time += step) {
+      CHECK(menu.notice_text(line, "", std::to_string(i)));
+      draw_frame(menu, time);
+      const float now = std::max(notice_alpha(0, menu), 0.0f);
+      CHECK(now >= before - 0.01f);   // never darker again
+      if (time > 10.5) CHECK(about(now, 1.0f));
+      before = now;
+    }
+    const double last = time - step;
+    draw_frame(menu, last + 1.5);
+    CHECK(about(notice_alpha(0, menu), 1.0f));
+    draw_frame(menu, last + 1.8);
+    CHECK(about(notice_alpha(0, menu), 0.5f));
+    draw_frame(menu, last + 2.01);
+    CHECK(!menu.wants_draw());
+  }
+}
+
+// Calls as they were before notices had places: braces for the icon are no icon, and the notice is at notice_at.
+static void test_notice_old_calls() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  for (int call = 0; call < 5; ++call) {
+    Menu menu(m, nullptr, Hooks());
+    menu.notice_at = NoticeAt::BottomRight;
+    if (call == 0) menu.notice("a", "b", {});
+    if (call == 1) menu.notice("a", "b", {}, 3.0f);
+    if (call == 2) menu.notice("a", {}, {}, 3.0f);
+    if (call == 3) menu.notice({}, "b");
+    if (call == 4) menu.notice({}, "b", {}, 3.0f);
+    draw_frame(menu, 10.0);
+    draw_frame(menu, 11.0);
+    CHECK(notice_box(0).Max.x == 1268.0f && notice_box(0).Max.y == 708.0f);
+    CHECK(NoticeInk::has(notice_ink("##pmenu_notice0").letters, call < 3 ? menu.theme().notice_title : menu.theme().text));
+    CHECK(notice_ink("##pmenu_notice0").left < 24.0f);   // no picture before the text
+  }
+}
+
+// The host's clock goes back: nothing hides or hangs until it is where it was.
+static void test_notice_clock_goes_back() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  const int stays = menu.notice_keep(NoticeAt::BottomLeft, "", "stays");
+  menu.notice_in(NoticeAt::TopLeft, "", "timed", Icon(), 2.0f);
+  draw_frame(menu, 1000.0);
+  draw_frame(menu, 1001.0);
+  draw_frame(menu, 0.0);
+  CHECK(about(notice_alpha(0, menu), 1.0f) && about(notice_alpha(1, menu), 1.0f));
+  draw_frame(menu, 1.0);
+  CHECK(about(notice_alpha(0, menu), 1.0f));
+  draw_frame(menu, 2.1);   // the timed one had its time again
+  CHECK(notice_alpha(1, menu) < 0.0f);
+  menu.notice_drop(stays);
+  draw_frame(menu, 500.0);
+  draw_frame(menu, 500.2);
+  CHECK(about(notice_alpha(0, menu), 0.5f));
+  draw_frame(menu, 3.0);   // in the middle of the fade: on from there
+  CHECK(about(notice_alpha(0, menu), 0.5f));
+  draw_frame(menu, 3.5);
+  CHECK(!menu.wants_draw());
+}
+
+// A log hook that raises a notice itself: each call answers with its own handle, and drops its own.
+static void test_notice_from_the_log() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Hooks h;
+  Menu* self = nullptr;
+  bool more = true;
+  h.log = [&](const std::string& line) {
+    if (!more || line.find("mine") == std::string::npos) return;
+    more = false;
+    for (int i = 0; i < 40; ++i) self->notice("", "from the log");   // enough for the list to move in memory
+    more = true;
+  };
+  Menu menu(m, nullptr, h);
+  self = &menu;
+  const int mine = menu.notice_keep(NoticeAt::BottomLeft, "", "mine");
+  draw_frame(menu, 10.0);
+  draw_frame(menu, 11.0);
+  CHECK(notice_box(0).Min.x == 12.0f && notice_box(0).Max.y == 708.0f);
+  CHECK(menu.notice_text(mine, "", "still mine"));
+  menu.notice_drop(mine);
+  CHECK(!menu.notice_text(mine, "", "gone"));
+  draw_frame(menu, 11.1);
+  draw_frame(menu, 11.6);
+  CHECK(notice_alpha(0, menu) < 0.0f && notice_alpha(1, menu) > 0.0f);   // that one went, the others did not
+  const int unseen = menu.notice_keep(NoticeAt::BottomLeft, "", "mine, never drawn");
+  menu.notice_drop(unseen);
+  CHECK(!menu.notice_text(unseen, "", "gone"));
+}
+
+// The size of the box: the fixed width with a heading, the text's own without one, up to that width; line breaks and long words.
+static void test_notice_sizes() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  // the very first thing the menu is asked for, and it is never opened: nothing a notice needs waits for that
+  const auto look = [&](const char* title, const std::string& body, ImVec2 display) {
+    Menu menu(m, nullptr, Hooks());
+    menu.notice_in(NoticeAt::TopCentre, title, body, Icon(), 10.0f);
+    draw_frame(menu, 0.0, display);
+    draw_frame(menu, 1.0, display);
+    CHECK(!menu.is_open() && !menu.owns_input() && about(notice_alpha(0, menu), 1.0f));
+    CHECK(std::fabs(notice_box(0).GetCenter().x - display.x * 0.5f) <= 1.0f);
+    return notice_ink("##pmenu_notice0");
+  };
+  const std::string path = "C:\\" + std::string(500, 'H') + ".ogg", words = [] {
+    std::string s;
+    for (int i = 0; i < 100; ++i) s += "HHHH ";
+    return s;
+  }();
+  for (const ImVec2 display : {ImVec2(1280, 720), ImVec2(1920, 1080), ImVec2(3840, 2160), ImVec2(400, 720)}) {
+    const float s = layout_scale(display), pad = 16.0f * s, full = std::floor(std::min(500.0f * s, display.x - 24.0f * s));
+    const float line = ImGui::GetStyle().FontSizeBase;   // draw_frame gives no font of its own
+    CHECK(look("H", "", display).box.x == full && look("H", "H", display).box.x == full);
+    const NoticeInk one = look("", "HHHH", display), two = look("", "HHHHHH\nHHHH", display), three = look("", "HH\n\nHHHH", display);
+    CHECK(one.box.x < two.box.x && two.box.x < full);
+    CHECK(std::fabs(one.left - pad) <= 2.5f);
+    CHECK(std::fabs((one.box.x - one.right) - pad) <= 2.5f && std::fabs((two.box.x - two.right) - pad) <= 2.5f);
+    CHECK(std::fabs(two.box.y - one.box.y - line) <= 1.0f && std::fabs(three.box.y - one.box.y - 2.0f * line) <= 1.0f);
+    // a heading with a line break has its two lines, and the gap to the text grows with the window
+    const NoticeInk tall = look("H\nH", "H", display), low = look("H", "H", display), bare = look("H", "", display);
+    CHECK(std::fabs(tall.box.y - low.box.y - line) <= 1.0f && tall.bottom <= tall.box.y - 8.0f * s);
+    CHECK(std::fabs(low.box.y - bare.box.y - line - std::floor(4.0f * s)) <= 1.0f);
+    // too long for a line: more lines, and every letter inside the box; also when there is no space to break it at
+    for (const std::string& text : {words, path, "The song could not be read: " + path}) {
+      const NoticeInk ink = look("", text, display);
+      CHECK(ink.box.x <= full && ink.box.x > full * 0.8f && ink.box.y >= one.box.y + line - 1.0f);
+      CHECK(ink.left >= pad - 1.5f && ink.right <= ink.box.x - pad + 1.5f && ink.bottom <= ink.box.y - 8.0f * s);
+    }
+  }
+}
+
 // The status line by the buttons and the hint line under them, read back from the letters that are drawn: nothing past the
 // window's edge, the end of a long sentence still there, and a clear gap before the footer text.
 static void test_foot_fits() {
@@ -3306,6 +3637,14 @@ int main() {
   test_notice_picture_fades();
   test_notice_text_level();
   test_notice_look();
+  test_notice_stays();
+  test_notice_own_places();
+  test_notice_text_again();
+  test_notice_text_every_picture();
+  test_notice_old_calls();
+  test_notice_clock_goes_back();
+  test_notice_from_the_log();
+  test_notice_sizes();
   test_foot_fits();
   test_long_values_in_frames();
   test_choice_list();

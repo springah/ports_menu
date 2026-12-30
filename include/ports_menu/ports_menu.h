@@ -564,7 +564,7 @@ struct Theme {
   // with an accent of its own sets them as well. (The heading is moved towards white or black where it could not be read.)
   ImVec4 notice_border = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
   ImVec4 notice_title = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
-  float notice_width = 500.0f;
+  float notice_width = 500.0f;                             // with a heading; the most without one, where the box fits its text
   float notice_seconds = 4.0f;
 };
 
@@ -602,13 +602,16 @@ struct Hooks {
   // Optional: the host's own name for a key, as its KeyBind values hold it. Null = ImGui's names. An empty answer = the
   // host cannot use this key: it is refused and the status line says so.
   std::function<std::string(ImGuiKey)> key_name;
-  // Optional: a notice is on the screen for the first time. Once per notice, from inside draw(); one that waits for its
-  // turn (three are shown at a time) is told when its turn comes.
+  // Optional: a notice is on the screen for the first time. Once per notice, one that stays included, from inside draw(); one
+  // that waits for its turn is told when its turn comes. Not called again when its text is changed (Menu::notice_text).
   std::function<void(const std::string& title, const std::string& body)> notice_shown;
 };
 
-// Where notices sit. The first one is nearest the edge; the next ones go below it at the top, above it at the bottom.
-enum class NoticeAt { TopCentre, TopLeft, TopRight, BottomLeft, BottomRight };
+// Where notices sit. The first one is nearest the edge; the next ones go below it at the top, above it at the bottom. Each
+// place has a row of its own; in it the notices that stay come first, then the timed ones, three of these at a time. Two
+// on the same edge never lie on each other: one that is so wide that it reaches into the place beside it goes below (or above)
+// what is there. In a very low window those at the top and those at the bottom can meet, and too many run off the far edge.
+enum class NoticeAt { TopCentre, TopLeft, TopRight, BottomLeft, BottomRight, BottomCentre };
 
 struct Frame {
   ImVec2 display = ImVec2(1280, 720);   // the window's size in pixels
@@ -650,8 +653,31 @@ class Menu {
   // For a host's second key: closes the menu when it is open on that entry, else open_at.
   void toggle_at(const std::string& entry_label);
 
-  // A notice at the edge of the screen (notice_at); shown with the menu open or closed; never calls set_paused.
-  void notice(std::string title, std::string body = std::string(), Icon icon = Icon(), float seconds = 0.0f);
+  // Notices: small boxes at the edge of the screen, shown with the menu open or closed, or never opened. They take no input,
+  // never pause and never call set_paused. The heading (`title`) or the text (`body`) may be left empty. With a heading the
+  // box is Theme::notice_width wide. Without one it fits its text, up to that width, and does not get narrower while it is up.
+  // Both may hold line breaks. A text that is too long for a line is wrapped, a long word (a path) in the middle of it; a
+  // heading is not wrapped but cut off. With both empty there is still a box, as wide as with a heading: drop one to hide it.
+  //
+  // Threads: like all of Menu, these calls are only for the thread that calls draw(). Nothing here is locked, so a host that
+  // has something to say on another thread keeps it in a queue of its own and makes the call on the drawing thread.
+  // Icons: the texture has to exist before the first draw() after the call, and until the notice is gone. The library only
+  // keeps its id; a host that makes it on the drawing thread does that outside its overlay pass, before it makes the call.
+  //
+  // One that goes by itself after `seconds` (0: Theme::notice_seconds): notice at notice_at, notice_in at a place of its own.
+  // The answer is its handle for notice_text and notice_drop, never 0; most hosts do not need it.
+  int notice(std::string title, std::string body = std::string(), Icon icon = Icon(), float seconds = 0.0f);
+  int notice_in(NoticeAt at, std::string title, std::string body = std::string(), Icon icon = Icon(), float seconds = 0.0f);
+  // One that stays until notice_drop: a count that runs, a line for the length of a race.
+  int notice_keep(NoticeAt at, std::string title, std::string body = std::string(), Icon icon = Icon());
+  // Other words in the same box, without a new fade. The time of a timed one starts again with every call, also with the same
+  // words; for one that stays, the same words again cost nothing, so a host may call this every frame. False: there is no such
+  // notice any more (its time was over, or it was dropped) and nothing happened; a host that wants it back sends a new one.
+  bool notice_text(int handle, const std::string& title, const std::string& body = std::string());
+  // It fades out now, a timed one too. A handle that is not there any more: nothing happens. (A new one at the same place
+  // stands beside it until it is gone; where only the words change, notice_text is the better call. A timed one keeps its turn
+  // among the three of its place until it has faded out.)
+  void notice_drop(int handle);
   // A line by the buttons (the result of a save, an error).
   void status(std::string text, bool error);
   const std::string& status_text() const { return status_; }
@@ -681,7 +707,7 @@ class Menu {
   Model& model() { return model_; }
   const Theme& theme() const { return theme_; }
   SaveRule save_rule = SaveRule::OnClose;
-  NoticeAt notice_at = NoticeAt::TopCentre;   // may change at any time; notices that are up move there
+  NoticeAt notice_at = NoticeAt::TopCentre;   // may change at any time; notices without a place of their own move there
   std::string footer_text;   // e.g. the version, at the right of the hint line
   // The action that quits, by the label it was added with: Start + Back held opens the menu on its question. Hooks::quit is
   // called instead, at once, when there is no such action, when it does not ask, or when nobody could see the question: the
@@ -726,11 +752,25 @@ class Menu {
     bool enabled;
   };
   struct NoticeItem {
+    int handle = 0;
     std::string title, body;
     Icon icon;
-    float seconds;
-    double t0 = -1.0;
+    bool placed = false;           // it has a place of its own, `at`; else it is where notice_at says
+    NoticeAt at = NoticeAt::TopCentre;
+    bool stays = false;            // until it is dropped; else for `seconds`
+    float seconds = 0.0f;
+    bool again = false;            // its text was changed: the next draw() starts its time again
+    bool dropped = false;          // ... or has it fade out
+    int slot = -1;                 // its ImGui window, from when it is first shown
+    double t0 = 0.0;               // when it was first shown, or its time started again, or its last fade began
+    float alpha0 = 0.0f;           // what it was at t0
+    float alpha = 0.0f;            // ... and in the last draw()
+    bool leaving = false;          // dropped, and fading since t0
+    float widest = 0.0f;           // of a box that fits its text, with this font and at most this wide:
+    float widest_font = 0.0f, widest_full = 0.0f;
   };
+  int add_notice(NoticeItem n);
+  NoticeItem* find_notice(int handle);
   void start_session();
   void drop_sub_pages(Entry& e);
   void show_page();              // current_page() is the one shown now: tells it, and the one before it
@@ -754,6 +794,7 @@ class Menu {
   Theme theme_;
   std::vector<Entry> entries_;
   std::vector<NoticeItem> notices_;
+  int last_notice_ = 0;          // the last handle given out
   bool open_ = false;
   bool paused_ = false;
   int entry_ = 0;

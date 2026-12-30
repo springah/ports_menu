@@ -229,14 +229,76 @@ void Menu::drop_sub_pages(Entry& e) {
 
 bool Menu::owns_input() const { return open_ || latch_ || opened_this_frame_; }
 
-void Menu::notice(std::string title, std::string body, Icon icon, float seconds) {
+// What the log calls a notice: its heading, or its text on one line.
+static std::string notice_name(const std::string& title, const std::string& body) {
+  std::string name = title.empty() ? body : title;
+  std::replace(name.begin(), name.end(), '\n', ' ');
+  return name;
+}
+
+int Menu::add_notice(NoticeItem n) {
+  last_notice_ = last_notice_ < 0x7FFFFFFF ? last_notice_ + 1 : 1;
+  const int handle = n.handle = last_notice_;
+  const std::string line = "notice: " + notice_name(n.title, n.body) + (n.stays ? " (stays)" : "");
+  notices_.push_back(std::move(n));
+  log(line);   // last: the host may send another one from there
+  return handle;
+}
+
+int Menu::notice(std::string title, std::string body, Icon icon, float seconds) {
   NoticeItem n;
   n.title = std::move(title);
   n.body = std::move(body);
   n.icon = icon;
   n.seconds = seconds > 0.0f ? seconds : theme_.notice_seconds;
-  log("notice: " + (n.title.empty() ? n.body : n.title));
-  notices_.push_back(std::move(n));
+  return add_notice(std::move(n));
+}
+
+int Menu::notice_in(NoticeAt at, std::string title, std::string body, Icon icon, float seconds) {
+  NoticeItem n;
+  n.title = std::move(title);
+  n.body = std::move(body);
+  n.icon = icon;
+  n.placed = true;
+  n.at = at;
+  n.seconds = seconds > 0.0f ? seconds : theme_.notice_seconds;
+  return add_notice(std::move(n));
+}
+
+int Menu::notice_keep(NoticeAt at, std::string title, std::string body, Icon icon) {
+  NoticeItem n;
+  n.title = std::move(title);
+  n.body = std::move(body);
+  n.icon = icon;
+  n.placed = true;
+  n.at = at;
+  n.stays = true;
+  return add_notice(std::move(n));
+}
+
+// One that was dropped does not count, though it may be fading out still.
+Menu::NoticeItem* Menu::find_notice(int handle) {
+  for (auto& n : notices_)
+    if (n.handle == handle && !n.dropped) return &n;
+  return nullptr;
+}
+
+bool Menu::notice_text(int handle, const std::string& title, const std::string& body) {
+  NoticeItem* n = find_notice(handle);
+  if (!n) return false;
+  if (n->title != title) n->title = title;
+  if (n->body != body) n->body = body;
+  n->again = !n->stays;
+  return true;
+}
+
+void Menu::notice_drop(int handle) {
+  NoticeItem* n = find_notice(handle);
+  if (!n) return;
+  const std::string line = "notice: " + notice_name(n->title, n->body) + " (taken down)";
+  n->dropped = true;
+  if (n->slot < 0) notices_.erase(notices_.begin() + (n - notices_.data()));   // nobody has seen it
+  log(line);   // last, as above
 }
 
 void Menu::status(std::string text, bool error) {
@@ -947,58 +1009,107 @@ void Menu::draw_notices(const Frame& f) {
   if (notices_.empty()) return;
   const Theme& t = theme_;
   const float s = scale_;
-  constexpr int kMaxShown = 3;
-  int live = 0;
+  constexpr int kMaxShown = 3, kPlaces = (int)NoticeAt::BottomCentre + 1;   // the timed ones up at a time, in each place
+  constexpr float kFadeIn = 0.25f, kFadeOut = 0.4f;
+  const auto place = [this](const NoticeItem& n) { return n.placed ? n.at : notice_at; };
+  const auto brightness = [&](const NoticeItem& n) {
+    const float age = float(now_ - n.t0);
+    const float b = n.leaving                                ? n.alpha0 * (1.0f - age / kFadeOut)
+                    : age < kFadeIn                          ? n.alpha0 + age / kFadeIn
+                    : !n.stays && age > n.seconds - kFadeOut ? (n.seconds - age) / kFadeOut
+                                                             : 1.0f;
+    return std::clamp(b, 0.0f, 1.0f);
+  };
+
+  int live[kPlaces] = {};
+  for (const auto& n : notices_)
+    if (n.slot >= 0 && !n.stays) ++live[(int)place(n)];
   std::vector<std::pair<std::string, std::string>> first_shown;
   for (auto& n : notices_) {
-    if (n.t0 >= 0.0) ++live;
-    else if (live < kMaxShown) {
+    if (n.slot < 0) {
+      int& up = live[(int)place(n)];
+      if (!n.stays && up >= kMaxShown) continue;
+      if (!n.stays) ++up;
+      do ++n.slot; while (std::any_of(notices_.begin(), notices_.end(), [&](const NoticeItem& o) { return &o != &n && o.slot == n.slot; }));
       n.t0 = now_;
-      ++live;
       if (hooks_.notice_shown) first_shown.emplace_back(n.title, n.body);
+    } else {
+      if (n.t0 > now_) {   // the host's clock went back: on from here, as bright as it was
+        n.t0 = now_;
+        n.alpha0 = n.alpha;
+      }
+      if ((n.dropped && !n.leaving) || n.again) {   // from as bright as it is
+        // (It goes on getting brighter while its text is set anew for every picture, which would else keep it at nothing.)
+        const double age = now_ - n.t0;
+        if (!n.dropped && (age < kFadeIn || age <= n.seconds - kFadeOut)) n.alpha = brightness(n);
+        n.t0 = now_;
+        n.alpha0 = n.alpha;
+        n.leaving = n.dropped;
+      }
     }
+    n.again = false;
   }
-  notices_.erase(std::remove_if(notices_.begin(), notices_.end(), [&](const NoticeItem& n) { return n.t0 >= 0.0 && now_ - n.t0 >= n.seconds; }),
-                 notices_.end());
-  const float edge = 12.0f * s, width = std::max(std::min(t.notice_width * s, f.display.x - 2.0f * edge), 1.0f);
-  const bool bottom = notice_at == NoticeAt::BottomLeft || notice_at == NoticeAt::BottomRight;
-  const bool left = notice_at == NoticeAt::TopLeft || notice_at == NoticeAt::BottomLeft;
-  const bool right = notice_at == NoticeAt::TopRight || notice_at == NoticeAt::BottomRight;
-  const float x = left ? edge : right ? f.display.x - edge : f.display.x * 0.5f;
-  const ImVec2 pivot(left ? 0.0f : right ? 1.0f : 0.5f, bottom ? 1.0f : 0.0f);
-  float y = bottom ? f.display.y - edge : edge;
-  int k = 0;
+  const auto is_over = [&](const NoticeItem& n) {
+    return n.slot >= 0 && (n.leaving ? now_ - n.t0 >= kFadeOut : !n.stays && now_ - n.t0 >= n.seconds);
+  };
+  notices_.erase(std::remove_if(notices_.begin(), notices_.end(), is_over), notices_.end());
+
+  const float edge = 12.0f * s, full = std::floor(std::max(std::min(t.notice_width * s, f.display.x - 2.0f * edge), 1.0f));
+  const ImVec2 pad(t.window_padding.x * s, t.window_padding.y * s * 0.8f);
+  const ImVec2 gap(std::floor(8.0f * s), std::floor(4.0f * s));   // between the picture and the text, the heading and the text
+  struct Taken { bool bottom; float x0, x1, y0, y1; };   // y: from the edge on, with the gap to the next one
+  std::vector<Taken> taken;
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.window_rounding * s);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.window_padding.x * s, t.window_padding.y * s * 0.8f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, gap);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, t.border);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, t.window_bg);
   ImGui::PushStyleColor(ImGuiCol_Border, t.notice_border);
   ImGui::PushStyleColor(ImGuiCol_Text, t.text);
   const ImVec4 heading = detail::seen_on(t.notice_title, t.window_bg);
-  for (auto& n : notices_) {
-    if (n.t0 < 0.0) continue;
-    const float age = float(now_ - n.t0);
-    float alpha = age < 0.25f ? age / 0.25f : age > n.seconds - 0.4f ? (n.seconds - age) / 0.4f : 1.0f;
-    alpha = std::clamp(alpha, 0.0f, 1.0f);
-    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always, pivot);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, 10000.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+  const auto box = [&](NoticeItem& n) {
+    const NoticeAt at = place(n);
+    const bool bottom = at == NoticeAt::BottomLeft || at == NoticeAt::BottomRight || at == NoticeAt::BottomCentre;
+    const bool left = at == NoticeAt::TopLeft || at == NoticeAt::BottomLeft;
+    const bool right = at == NoticeAt::TopRight || at == NoticeAt::BottomRight;
+    n.alpha = brightness(n);
+
+    // Its size is worked out here and not left to ImGui, which would have it one picture late when the text changes.
+    const float icon = 56.0f * s, beside = n.icon.valid() ? icon + gap.x : 0.0f;
+    const float room = std::max(full - 2.0f * pad.x - beside, 1.0f);   // for the text
+    const bool titled = !n.title.empty() || n.body.empty();   // without a heading the text begins at the top
+    const ImVec2 body = n.body.empty() ? ImVec2(0.0f, 0.0f) : ImGui::CalcTextSize(n.body.c_str(), nullptr, false, room);
+    const float text_h = (titled ? ImGui::CalcTextSize(n.title.c_str()).y : 0.0f) + (titled && !n.body.empty() ? gap.y : 0.0f) + body.y;
+    const float fits = titled ? full : std::min(std::ceil(body.x + beside + 2.0f * pad.x), full);
+    const bool as_before = n.widest_font == ImGui::GetFontSize() && n.widest_full == full;
+    n.widest = as_before ? std::max(n.widest, fits) : fits;
+    n.widest_font = ImGui::GetFontSize();
+    n.widest_full = full;
+
+    const float height = std::floor(std::floor(std::max(text_h, n.icon.valid() ? icon : 0.0f)) + 2.0f * pad.y);
+    // As near to the edge as the ones before it leave room: those of its own place, and a wide one of the place beside it.
+    const float x = left ? edge : right ? f.display.x - edge : f.display.x * 0.5f, align = left ? 0.0f : right ? 1.0f : 0.5f;
+    Taken here{bottom, x - n.widest * align, x + n.widest * (1.0f - align), edge, edge + height + 8.0f * s};
+    for (size_t i = 0; i < taken.size();) {
+      const Taken& o = taken[i++];
+      if (o.bottom != bottom || o.x1 <= here.x0 || o.x0 >= here.x1 || o.y1 <= here.y0 || o.y0 >= here.y1) continue;
+      here.y1 += o.y1 - here.y0;
+      here.y0 = o.y1;
+      i = 0;   // it may reach one now that it was clear of
+    }
+    taken.push_back(here);
+    ImGui::SetNextWindowPos(ImVec2(x, bottom ? f.display.y - here.y0 : here.y0), ImGuiCond_Always, ImVec2(align, bottom ? 1.0f : 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(n.widest, height));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, n.alpha);
     char name[40];
-    std::snprintf(name, sizeof name, "##pmenu_notice%d", k++);
+    std::snprintf(name, sizeof name, "##pmenu_notice%d", n.slot);
     ImGui::Begin(name, nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus |
-                     ImGuiWindowFlags_AlwaysAutoResize);
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());   // over the menu too
-    const float icon = 56.0f * s;
-    const bool titled = !n.title.empty() || n.body.empty();   // without a heading the text begins at the top
     if (n.icon.valid()) {
       // the picture and the text share one middle: the lower of the two moves down, by whole pixels
-      const ImVec2 gap = ImGui::GetStyle().ItemSpacing;
-      float text_h = titled ? ImGui::GetTextLineHeight() : 0.0f;
-      if (titled && !n.body.empty()) text_h += gap.y;
-      if (!n.body.empty())
-        text_h += ImGui::CalcTextSize(n.body.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x - icon - gap.x).y;
       const float picture_down = std::round(std::max(text_h - icon, 0.0f) * 0.5f);
       const float text_down = std::round(std::max(icon - text_h, 0.0f) * 0.5f);
       ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1012,17 +1123,19 @@ void Menu::draw_notices(const Frame& f) {
     ImGui::BeginGroup();
     if (titled) ImGui::TextColored(heading, "%s", n.title.c_str());
     if (!n.body.empty()) {
-      ImGui::PushTextWrapPos(0.0f);
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + room);
       ImGui::TextUnformatted(n.body.c_str());
       ImGui::PopTextWrapPos();
     }
     ImGui::EndGroup();
-    y += (ImGui::GetWindowHeight() + 8.0f * s) * (bottom ? -1.0f : 1.0f);
     ImGui::End();
     ImGui::PopStyleVar();
-  }
+  };
+  for (const bool stays : {true, false})
+    for (auto& n : notices_)
+      if (n.slot >= 0 && n.stays == stays) box(n);
   ImGui::PopStyleColor(3);
-  ImGui::PopStyleVar(3);
+  ImGui::PopStyleVar(5);
   for (const auto& n : first_shown) hooks_.notice_shown(n.first, n.second);   // last: the host may send another one
 }
 

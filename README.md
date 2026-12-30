@@ -105,10 +105,26 @@ More that a host can use:
 - **Rows to read.** A text row with `takes_cursor` can be stepped onto, so that its help can show a long path in full.
   `Row::progress` is a bar with an optional text on it. The room for the help fits the longest help of the page, from
   two lines to six, so the rows do not move with the cursor.
-- **Notices.** `Menu::notice_at` puts them at the top centre (the default) or in a corner. `Hooks::notice_shown` is
-  called once for each when it first appears; at most three are up at a time and the others wait. They have the menu's look;
-  `Theme::notice_border` and `Theme::notice_title` are the colours of the outline and the heading. The heading or the text
-  may be left out.
+- **Notices.** `Menu::notice` shows one for a few seconds, at `Menu::notice_at` (the top centre is the default), `notice_in` at
+  a place of its own: the top or the bottom, in the middle or in a corner. `Hooks::notice_shown` is called once for each when it first
+  appears. In each place three are up at a time and the others wait. They have the menu's look; `Theme::notice_border` and
+  `Theme::notice_title` are the colours of the outline and the heading. With a heading a notice has a fixed width; without one
+  (an empty title) it is as wide as its text, which may hold line breaks. The menu need not be open, or ever have been.
+- **Notices that stay.** `Menu::notice_keep` shows one until `notice_drop`, for a count that runs or a line for the length of a
+  race. `notice_text` puts other words in one that is up, also in a timed one, whose time then starts again:
+
+```cpp
+int count = menu.notice_keep(pmenu::NoticeAt::BottomLeft, "", "Preparing: 0 of 1056");   // "": no heading
+menu.notice_text(count, "", "Preparing: 412 of 1056");   // as often as every frame
+menu.notice_drop(count);
+
+// when there is something new to say; every call keeps it up for another ten seconds, so not in every frame for ever
+if (!menu.notice_text(line, "", text))   // false: it is not up any more
+  line = menu.notice_in(pmenu::NoticeAt::BottomCentre, "", text, pmenu::Icon(), 10.0f);
+```
+
+  All of these are only for the thread that draws the menu. The texture of a notice's icon has to exist before the next
+  `draw`, and until the notice is gone.
 - **Pages that ask.** `AskPage` is a title, a few lines of text and one to three buttons, the cursor on the safe one.
   The page closes and then the button's function runs:
 
@@ -219,7 +235,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 21".
+passed, 0 tests failed out of 22".
 
 ## The test host
 
@@ -236,14 +252,16 @@ the store and the wheel pages are tested here, the last two over a stand-in for 
 of them on Linux with a software renderer and on a Steam Deck in Desktop Mode. Never by hand or with a real pad or wheel.
 The wheel pages were tried by script in both games after they came here, with stand-in wheels.)
 Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|right|a|b|lb|rb|x> [n]`,
-`press <pad buttons> [frames]`, `hold` / `release`, `key <ImGui key name> [frames]`, `frames`, `wait`, `notice`,
-`icons on|off`, `rule`, `legacy-key`, `pause-hook on|off` (builds the menu again with or without the pause hook; the
-default is off, the stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
+`press <pad buttons> [frames]`, `hold` / `release`, `key <ImGui key name> [frames]`, `frames`, `wait`,
+`notice <title> <text> [icon]`, `notice-at <place> <name> <title> <text> [seconds] [icon]`,
+`keep <place> <name> <title> <text> [icon]` (one that stays), `text <name> <title> <text>`, `drop <name>` (places: `top`,
+`bottom`, `top_left` and so on; `\n` in a text is a line break), `icons on|off`, `rule`, `legacy-key`,
+`pause-hook on|off` (builds the menu again with or without the pause hook; the default is off, the stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
 "Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
 the window mode has it, a script starts without), `theme light|default` (builds it again with a
 host's own colours, or the library's), `text-size normal|largest`, `status <text>`, `click <x> <y> [right]`,
 `mark` (remembers the tick and the settings file),
-`shot <name>`, and `expect` (open, paused, owns, quit, value, shown, applied, focus, waiting, status, ticks-same,
+`shot <name>`, and `expect` (open, paused, owns, draws, quit, value, shown, applied, focus, waiting, status, ticks-same,
 ticks-moved, game-input, ini, file-has, file-same, log, log-count).
 
 In the test host F7 is the second key (Achievements) and F8 earns the next award, also while the list is up. Some
