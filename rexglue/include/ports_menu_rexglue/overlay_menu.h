@@ -90,7 +90,8 @@ struct OverlayHost {
 
   // The z order the drawer was made with (ImGuiDrawer does not tell it). Other dialogs may be on the same drawer: they get
   // the window's keys and mouse as ever, but for the time the menu is open. (One that comes up while a notice of the menu's is
-  // showing may get them only once that notice has gone, a few seconds later.)
+  // showing gets them a moment after its window is first drawn, however long the notice stays. One that draws no window of its
+  // own is only looked for once a second, with one try each, and may have to wait for longer.)
   size_t drawer_z_order = 64;
 };
 
@@ -124,6 +125,23 @@ class OverlayMenu {
 
   // These were unlocked: a notice for each, bottom right, with its picture. Before Frame, on its thread.
   void ShowUnlocked(std::vector<rex::system::AchievementEvent> unlocked);
+
+  // Notices from the game's own code: Menu's calls of the same names, under this object's lock. For the thread that presents,
+  // before, after or inside Frame, once SetUp is through (before that, and from `pages`, nothing happens: 0, or false, whichever
+  // thread asks). Another thread may make them too if it holds no lock that the presenting thread, or what a setting's apply
+  // does, waits for; it may have to wait for a picture to be drawn. `icon`: its texture exists already, made outside the
+  // overlay's pass, and lasts until the notice is gone.
+  // A notice takes no input from the game or from other dialogs, but it is drawn over them: one that stays can hide a button
+  // that is still there to be clicked, so pick its place with that in mind. While it is up the overlay is drawn with every
+  // picture.
+  // menu().notice... directly, without that lock, is only for code that runs inside SetUp, Frame or the menu's drawing: `pages`,
+  // a page, a row, a setting's apply, OverlayHost::input. Anywhere else, also on the presenting thread, it is a race: the UI
+  // thread may be looking at the notices (ChangeDialog).
+  int NoticeIn(NoticeAt at, std::string title, std::string body = std::string(), Icon icon = Icon(), float seconds = 0.0f);
+  int NoticeKeep(NoticeAt at, std::string title, std::string body = std::string(), Icon icon = Icon());
+  bool NoticeText(int handle, const std::string& title, const std::string& body = std::string());
+  void NoticeDrop(int handle);
+
   // The achievements key: opens the menu on that page, or closes it there. Before Frame, on its thread.
   void ToggleAchievements();
   // The game's own achievements entry (KernelState::set_show_achievements_ui): opens that page at the next Frame; the game gets
@@ -169,10 +187,14 @@ class OverlayMenu {
   std::unique_ptr<Store> store_;
   std::unique_ptr<InputReader> input_;
   std::unique_ptr<Menu> menu_;
+  bool set_up_ = false;              // SetUp is through: from here on other code may ask for notices
+  std::string dialog_logged_;        // the last line about what is on the overlay
   std::unique_ptr<Dialog> dialog_;   // on the overlay only while there is something to draw (ChangeDialog)
   bool dialog_for_menu_ = false;     // it is there for the open menu, not only for a notice
   bool drawer_listens_ = false;      // while dialog_ is there: the window gives the drawer its events, for other dialogs
   std::chrono::steady_clock::time_point looked_{};   // when a change of the dialog, or a look for others, was last asked for
+  bool others_drawn_ = false;        // the last picture had a window of somebody else's, and the menu was closed
+  std::chrono::steady_clock::time_point others_asked_{};   // when that last led to a change
   bool drawn_ = false;               // Draw ran since the last Frame
   bool seen_ = false;                // the menu was drawn since it opened
   float unseen_ = 0.0f;              // seconds, and presents, that it has been open and not drawn

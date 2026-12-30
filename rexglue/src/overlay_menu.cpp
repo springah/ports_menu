@@ -3,9 +3,13 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <thread>
 #include <utility>
+
+#include "imgui.h"
+#include "imgui_internal.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -25,6 +29,17 @@ std::atomic<bool> g_game_asked{false};
 
 constexpr const char* kFullscreen = "fullscreen";
 constexpr const char* kWindowSize = "window_size";
+
+// Inside an ImGui frame: did the last one, or does this one so far, have a window that wants input and is not the menu's? (The
+// drawer tells only whether it has any dialog, the menu's own included.)
+bool OthersInPicture() {
+  for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+    if ((!w->Active && !w->WasActive) || w->IsFallbackWindow) continue;   // the fallback: ImGui's own, in every frame
+    if ((w->Flags & ImGuiWindowFlags_ChildWindow) != 0 || (w->Flags & ImGuiWindowFlags_NoInputs) == ImGuiWindowFlags_NoInputs) continue;
+    if (std::strstr(w->Name, "ports_menu") == nullptr) return true;   // (a notice takes no input)
+  }
+  return false;
+}
 
 }  // namespace
 
@@ -91,6 +106,12 @@ void OverlayMenu::SetUp(std::vector<HostSetting> settings, SettingsFile file, co
   if (pages) pages(*menu_);
 
   input_ = std::make_unique<InputReader>(host_.window, host_.window_binds);
+  {
+    // Only here, not for all of SetUp: `pages` and what loading a setting does are the game's code, which may wait for the
+    // renderer, and the thread that has the renderer may be waiting for this lock with a notice.
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    set_up_ = true;
+  }
   REXLOG_WARN("menu: the new settings menu is in use ({}){}", shortcut_words(), host_.in_use_note);
 }
 
@@ -197,10 +218,15 @@ void OverlayMenu::Frame() {
                           : std::chrono::duration<float>(now - last_frame_).count();
   last_frame_ = now;
   present_ms_.store(int(std::min(since, 1.0f) * 1000.0f));
+  // Somebody else's dialog is up beside a notice and hears nothing: put right as an opening is, not by one try. (Once a second:
+  // a window that belongs to no dialog of the drawer would ask for it with every picture.)
+  const bool unheard = others_drawn_ && dialog_ != nullptr && !drawer_listens_ && !menu_->is_open() &&
+                       now - others_asked_ >= std::chrono::seconds(1);
   const bool behind = DialogIsBehind();
-  if ((behind || LookForOthers(now)) && !dialog_change_queued_.exchange(true)) {
+  if ((behind || unheard || LookForOthers(now)) && !dialog_change_queued_.exchange(true)) {
     looked_ = now;
-    host_.later([this, once = !behind, alive = std::weak_ptr<int>(alive_)] {
+    if (unheard) others_asked_ = now;
+    host_.later([this, once = !behind && !unheard, alive = std::weak_ptr<int>(alive_)] {
       if (alive.lock()) ChangeDialog(once);
     });
   }
@@ -242,11 +268,12 @@ bool OverlayMenu::DialogIsBehind() const {
   return dialog_ != nullptr && menu_->is_open() != dialog_for_menu_;
 }
 
-// With only a notice up: once a second a look for a dialog of somebody else's that has come up meanwhile. Worth one try and no
-// waiting, for no game has needed it yet; asked from the middle of a present it often misses, and then that dialog hears the
-// window when the notice has gone.
+// With only a notice up: once a second a look for a dialog of somebody else's that has come up or gone meanwhile. Worth one try
+// and no waiting: asked from the middle of a present it often misses, but one that draws a window is found by that (Draw), so
+// this is for one that draws none, and for when they have gone. Not needed while one is heard and seen. Else it is, however long
+// the notice stays: the drawer tells only whether it has any dialog, so the menu's own has to come off for the answer.
 bool OverlayMenu::LookForOthers(std::chrono::steady_clock::time_point now) const {
-  return dialog_ != nullptr && !menu_->is_open() && now - looked_ >= std::chrono::seconds(1);
+  return dialog_ != nullptr && !menu_->is_open() && !(drawer_listens_ && others_drawn_) && now - looked_ >= std::chrono::seconds(1);
 }
 
 // The menu has its own reader for the keys, and hands ImGui the mouse in Frame: the window's events are not to reach ImGui
@@ -282,8 +309,12 @@ void OverlayMenu::SettleDialog() {
     io.ClearInputKeys();
   }
   if (wanted && !listens && (listened || !was_there)) input_->StartMouse();
-  REXLOG_DEBUG("menu: on the overlay: {}{}; the window {} the overlay's drawer", !wanted ? "nothing" : open ? "the menu" : "a notice",
-               others ? ", and other dialogs" : "", listens ? "tells" : "does not tell");
+  std::string line = std::string(!wanted ? "nothing" : open ? "the menu" : "a notice") + (others ? ", and other dialogs" : "") +
+                     "; the window " + (listens ? "tells" : "does not tell") + " the overlay's drawer";
+  if (line != dialog_logged_) {   // (a look for others mostly finds things as they were)
+    REXLOG_DEBUG("menu: on the overlay: {}", line);
+    dialog_logged_ = std::move(line);
+  }
   drawer_listens_ = wanted && listens;
   dialog_for_menu_ = open;
 }
@@ -338,6 +369,26 @@ void OverlayMenu::PrepareOverlay() {
   }
   unlocked_.clear();
   has_unlocked_.store(false, std::memory_order_release);
+}
+
+int OverlayMenu::NoticeIn(NoticeAt at, std::string title, std::string body, Icon icon, float seconds) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  return set_up_ ? menu_->notice_in(at, std::move(title), std::move(body), icon, seconds) : 0;
+}
+
+int OverlayMenu::NoticeKeep(NoticeAt at, std::string title, std::string body, Icon icon) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  return set_up_ ? menu_->notice_keep(at, std::move(title), std::move(body), icon) : 0;
+}
+
+bool OverlayMenu::NoticeText(int handle, const std::string& title, const std::string& body) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  return set_up_ && menu_->notice_text(handle, title, body);
+}
+
+void OverlayMenu::NoticeDrop(int handle) {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  if (set_up_) menu_->notice_drop(handle);
 }
 
 void OverlayMenu::ToggleAchievements() {
@@ -404,6 +455,7 @@ void OverlayMenu::Draw(float width, float height, double time) {
   frame.font = PickFont(frame.display);
   frame.time = time;
   menu_->draw(frame);
+  others_drawn_ = !menu_->is_open() && OthersInPicture();
 }
 
 // The library's rule for the window's size and the player's own text size (pick_font). The menu grows with the window, so this is the same picture at every size of it, and a window that is

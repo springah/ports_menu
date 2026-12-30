@@ -1,0 +1,49 @@
+// Stand-in, see ../cvar.h: the overlay's drawer. As the SDK's does, it goes onto the window's list with its first dialog and
+// off it with its last, and draws an ImGui frame only while it has one.
+#pragma once
+#include <algorithm>
+#include <cstddef>
+#include <vector>
+
+#include "imgui.h"
+
+#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/window.h>
+#include <rex/ui/window_listener.h>
+
+namespace rex::ui {
+
+class ImGuiDrawer : public WindowInputListener {
+ public:
+  ImGuiDrawer(Window* window, size_t z_order) : window_(window), z_order_(z_order) {}
+
+  ImGuiIO& GetIO() { return ImGui::GetIO(); }
+  bool HasDialogs() const { return !dialogs_.empty(); }
+  void AddDialog(ImGuiDialog* dialog) {
+    dialogs_.push_back(dialog);
+    if (dialogs_.size() == 1) window_->AddInputListener(this, z_order_);
+  }
+  void RemoveDialog(ImGuiDialog* dialog) {
+    dialogs_.erase(std::remove(dialogs_.begin(), dialogs_.end(), dialog), dialogs_.end());
+    if (dialogs_.empty()) window_->RemoveInputListener(this);
+  }
+  void Draw(float seconds) {
+    if (dialogs_.empty()) return;
+    GetIO().DisplaySize = ImVec2(1280, 720);
+    GetIO().DeltaTime = seconds;
+    ImGui::NewFrame();
+    for (ImGuiDialog* dialog : std::vector<ImGuiDialog*>(dialogs_)) dialog->Draw();
+    ImGui::Render();
+  }
+
+ private:
+  Window* window_;
+  size_t z_order_;
+  std::vector<ImGuiDialog*> dialogs_;
+};
+
+inline ImGuiDialog::ImGuiDialog(ImGuiDrawer* drawer) : drawer_(drawer) { drawer_->AddDialog(this); }
+inline ImGuiDialog::~ImGuiDialog() { drawer_->RemoveDialog(this); }
+inline void ImGuiDialog::Draw() { OnDraw(drawer_->GetIO()); }
+
+}  // namespace rex::ui

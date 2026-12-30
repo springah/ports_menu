@@ -195,8 +195,11 @@ How a game takes it:
 
 A menu without an achievements page is fine: the game's own request is then turned down at once. Other dialogs may be on
 the same drawer; they hear nothing of the window only while the menu is open (`OverlayHost::drawer_z_order`, if the
-drawer was not made with 64), and one that comes up during a notice perhaps not before the notice has gone. Should the
-menu not get onto the screen for about a second, it closes again and says so in the log, so it never holds the game's
+drawer was not made with 64), and one that comes up during a notice from a moment after it is first drawn. The game's own
+notices go through `OverlayMenu::NoticeIn`, `NoticeKeep`, `NoticeText` and `NoticeDrop`, which take its lock; its header says
+which threads may call them, and when `menu().notice` will do.
+
+Should the menu not get onto the screen for about a second, it closes again and says so in the log, so it never holds the game's
 input unseen. `PMENU_TEST_SLOW_DRAW=<ms>` in the environment makes every present that much longer, to see all this on a
 fast machine: 100 is a slow picture, 600 one the menu gives up on.
 
@@ -235,7 +238,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 22".
+passed, 0 tests failed out of 23".
 
 ## The test host
 
@@ -247,16 +250,19 @@ passed, 0 tests failed out of 22".
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
 needs no GPU and sends nothing to any window. (Of `rexglue/` only the ini editing,
-the store and the wheel pages are tested here, the last two over a stand-in for the SDK calls they make
-(`tests/fake_sdk`); the rest needs the SDK and has been tried in the two games that use it: by script, on Windows, and one
-of them on Linux with a software renderer and on a Steam Deck in Desktop Mode. Never by hand or with a real pad or wheel.
+the store, the wheel pages and the menu's dialog on the overlay with its notices are tested here, the last three over a
+stand-in for the SDK calls they make (`tests/fake_sdk`), in which the window, the renderer and the UI thread are all on one
+thread: it shows what is done, not how the real ones fit together in time. The rest needs the SDK and has been tried in the
+two games that use it: by script, on Windows, and one of them on Linux with a software renderer and on a Steam Deck in
+Desktop Mode. Never by hand or with a real pad or wheel.
 The wheel pages were tried by script in both games after they came here, with stand-in wheels.)
 Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|right|a|b|lb|rb|x> [n]`,
 `press <pad buttons> [frames]`, `hold` / `release`, `key <ImGui key name> [frames]`, `frames`, `wait`,
 `notice <title> <text> [icon]`, `notice-at <place> <name> <title> <text> [seconds] [icon]`,
 `keep <place> <name> <title> <text> [icon]` (one that stays), `text <name> <title> <text>`, `drop <name>` (places: `top`,
 `bottom`, `top_left` and so on; `\n` in a text is a line break), `icons on|off`, `rule`, `legacy-key`,
-`pause-hook on|off` (builds the menu again with or without the pause hook; the default is off, the stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
+`pause-hook on|off` (builds the menu again with or without the pause hook; the default is off, the
+stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
 "Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
 the window mode has it, a script starts without), `theme light|default` (builds it again with a
 host's own colours, or the library's), `text-size normal|largest`, `status <text>`, `click <x> <y> [right]`,
