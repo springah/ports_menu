@@ -16,8 +16,8 @@
 //
 // The rules the library keeps, and a host can rely on:
 //   - It never creates, updates or uploads a texture. Text is drawn with the font the host passes in Frame, pushed
-//     at that font's own baked size only. Icons are textures the host uploaded earlier, outside its overlay pass,
-//     and handed over as an ImTextureID (Icon); every page works without them.
+//     at that font's own baked size only (fonts.h can add one to the host's atlas). Icons are textures the host
+//     uploaded earlier, outside its overlay pass, and handed over as an ImTextureID (Icon); every page works without them.
 //   - It uses ImGui windows of its own with ImGuiWindowFlags_NoNav: the host's ImGui navigation flags do not
 //     matter, and the menu's focus is its own (see Nav).
 //   - One shortcut opens and closes it in every game (Shortcut, defined once in shortcut.cpp).
@@ -577,6 +577,8 @@ float layout_scale(ImVec2 display);         // the shorter side / 720, from 1 to
 // well, Normal is 15 pixels at 720 lines, 16 at 800, 23 at 1080, 30 at 1440 and 45 at 2160.
 enum class TextSize { Normal, Large, Larger };
 ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, TextSize size, const Theme& theme = Theme());
+// The word a host's settings file has for it: "large" and "larger"; anything else is Normal.
+TextSize text_size_of(std::string_view word);
 // The same from the height alone: right only for a window that is not higher than wide.
 ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme = Theme());
 float layout_scale(float display_height);

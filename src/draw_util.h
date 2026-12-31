@@ -68,7 +68,8 @@ inline void text_in(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 c, const char* s, 
     return;
   }
   ImGui::PushStyleColor(ImGuiCol_Text, c);
-  ImGui::RenderTextEllipsis(dl, ImVec2(a.x, y), ImVec2(b.x, y + fs), b.x, s, nullptr, &sz);
+  // (a pixel more below: a letter may reach a little out of the line, and is cut off there)
+  ImGui::RenderTextEllipsis(dl, ImVec2(a.x, y), ImVec2(b.x, y + fs + 1.0f), b.x, s, nullptr, &sz);
   ImGui::PopStyleColor();
 }
 // A sentence made to fit `room`: "..." in place of its middle, for its end often says what matters ("from the next start") and

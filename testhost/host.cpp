@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "ports_menu/fonts.h"
+
 namespace testhost {
 
 using namespace pmenu;
@@ -30,6 +32,18 @@ constexpr int kAwards = 24;
 int award_points(int i) { return 10 + (i % 4) * 10; }
 std::string award_title(int i) { return "Stand-in award " + std::to_string(i + 1); }
 }  // namespace
+
+std::vector<ImFont*> host_fonts(ImFontAtlas& atlas, const std::string& path) {
+  std::vector<ImFont*> fonts = add_fonts(atlas);
+  if (path.empty()) return fonts;
+  for (ImFont*& f : fonts) {
+    ImFontConfig config;
+    config.OversampleH = 2;
+    config.OversampleV = 1;
+    if (ImFont* other = atlas.AddFontFromFileTTF(path.c_str(), f->LegacySize, &config)) f = other;
+  }
+  return fonts;
+}
 
 NoticeAt notice_place(const std::string& v) {
   return v == "top_left"       ? NoticeAt::TopLeft
@@ -439,7 +453,7 @@ void Host::frame(const RawInput& in, float dt, ImVec2 display, ImFont* const* fo
   draw_game_picture(display);
   Frame f;
   f.display = display;
-  f.font = pick_font(fonts, font_count, display, largest_text ? TextSize::Larger : TextSize::Normal);
+  f.font = pick_font(fonts, font_count, display, text_size);
   f.time = time;
   menu->draw(f);
   ImGui::Render();

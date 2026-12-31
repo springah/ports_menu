@@ -26,17 +26,7 @@ int run_window(const std::string& font_path, const std::string& ini_path) {
   ImGuiIO& io = ImGui::GetIO();
   io.IniFilename = nullptr;
   ImGui::StyleColorsDark();
-  static const float sizes[] = {15.0f, 16.0f, 18.0f, 22.0f, 23.0f, 27.0f, 30.0f, 33.0f, 40.0f, 45.0f, 50.0f, 62.0f, 76.0f};
-  std::vector<ImFont*> fonts;
-  for (float sz : sizes) {
-    ImFont* f = font_path.empty() ? nullptr : io.Fonts->AddFontFromFileTTF(font_path.c_str(), sz);
-    if (!f) {
-      ImFontConfig fc;
-      fc.SizePixels = sz;
-      f = io.Fonts->AddFontDefault(&fc);
-    }
-    fonts.push_back(f);
-  }
+  const std::vector<ImFont*> fonts = testhost::host_fonts(*io.Fonts, font_path);
   ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
   ImGui_ImplSDLRenderer3_Init(renderer);
 

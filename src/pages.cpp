@@ -501,7 +501,8 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     }
   }
   const ImVec2 help_at = ImGui::GetCursorScreenPos();
-  ImGui::PushClipRect(help_at, ImVec2(help_at.x + help_w, help_at.y + fs * float(help_lines)), true);   // past the most lines
+  // nothing past the most lines, but a pixel more for the last one's letters that reach a little out of it
+  ImGui::PushClipRect(help_at, ImVec2(help_at.x + help_w, help_at.y + fs * float(help_lines) + 1.0f), true);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::PushTextWrapPos(0.0f);
   ImGui::TextUnformatted(help.empty() ? " " : help.c_str());

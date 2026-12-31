@@ -14,9 +14,24 @@ struct Sampler {
   int w = 1, h = 1;
   const uint32_t* rgba = nullptr;        // RGBA32
   const unsigned char* alpha = nullptr;  // Alpha8
+  bool linear = false;                   // between the four nearest pixels, as a graphics card samples ImGui's font atlas
   uint32_t at(float u, float v) const {
     if (!rgba && !alpha) return 0xFFFFFFFFu;
-    int x = (int)std::floor(u * w), y = (int)std::floor(v * h);
+    if (!linear) return pixel((int)std::floor(u * w), (int)std::floor(v * h));
+    const float x = u * w - 0.5f, y = v * h - 0.5f;
+    const int x0 = (int)std::floor(x), y0 = (int)std::floor(y);
+    const float kx = x - x0, ky = y - y0;
+    const uint32_t c[4] = {pixel(x0, y0), pixel(x0 + 1, y0), pixel(x0, y0 + 1), pixel(x0 + 1, y0 + 1)};
+    if (c[0] == c[1] && c[0] == c[2] && c[0] == c[3]) return c[0];
+    uint32_t out = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+      const auto part = [&](int i) { return float((c[i] >> shift) & 0xFF); };
+      const float top = part(0) + (part(1) - part(0)) * kx, bottom = part(2) + (part(3) - part(2)) * kx;
+      out |= (uint32_t)std::lround(top + (bottom - top) * ky) << shift;
+    }
+    return out;
+  }
+  uint32_t pixel(int x, int y) const {
     x = std::clamp(x, 0, w - 1);
     y = std::clamp(y, 0, h - 1);
     if (alpha) return 0x00FFFFFFu | ((uint32_t)alpha[(size_t)y * w + x] << 24);
@@ -28,6 +43,7 @@ Sampler sampler_for(const ImDrawCmd& cmd) {
   Sampler s;
   if (ImTextureData* td = cmd.TexRef._TexData) {
     if (td->Pixels) {
+      s.linear = true;
       s.w = td->Width;
       s.h = td->Height;
       if (td->Format == ImTextureFormat_Alpha8) s.alpha = td->Pixels;

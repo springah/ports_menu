@@ -12,7 +12,9 @@ on the ReXGlue SDK.
 
 There are no version tags yet: pin a commit, because `main` may change.
 
-Licence: BSD 3-Clause, see `LICENSE`.
+Licence: BSD 3-Clause, see `LICENSE`, for everything but the font. `src/font_noto_sans.inc` is Noto Sans Regular, changed (cut
+down to Latin, with a lower line), under the SIL Open Font License 1.1: `licenses/NotoSans-OFL.txt`. A game that calls
+`add_fonts` has the font inside and ships that text too; without that call the font is not in the program.
 
 ## Rules the library keeps
 
@@ -23,7 +25,8 @@ Licence: BSD 3-Clause, see `LICENSE`.
 - The menu opens in the left list, on the page the player was last on. `Menu::open_at` is the one exception.
 - The game gets no input while the menu is open (see below). It does not have to pause: normally it runs on behind
   the menu. Notices never take input and never pause.
-- It never creates, updates or uploads a texture. Text uses the host's font, pushed at that font's baked size.
+- It never creates, updates or uploads a texture. Text uses the host's font, pushed at that font's baked size. The library can
+  add a font of its own to the host's atlas (`add_fonts`); the atlas's texture stays the host's to make and upload.
   Icons are textures the host uploaded beforehand, outside its overlay pass; every page works without them.
 - One shortcut for every game, defined once in `src/shortcut.cpp`: F4, Start+Back together, or both stick clicks
   together, each one opening and closing the menu; Start+Back held 3 seconds asks whether to quit.
@@ -31,6 +34,9 @@ Licence: BSD 3-Clause, see `LICENSE`.
 ## How a game hosts it
 
 ```cpp
+// once, where the host fills its font atlas, before the atlas is built or the first frame is drawn
+std::vector<ImFont*> fonts = pmenu::add_fonts(*ImGui::GetIO().Fonts);   // ports_menu/fonts.h
+
 pmenu::Model model;
 model.add({"vsync", "V-Sync", "", pmenu::Kind::Choice, "auto",
            {{"auto", "Auto"}, {"on", "On"}, {"off", "Off"}}, 0, 0, 1, "", pmenu::When::Now,
@@ -48,7 +54,7 @@ menu.add_action("Quit", [] { /* quit the game */ }, "Quit the game?");   // asks
 // every frame, open or not:
 bool menu_owns_input = menu.update_input(raw_input, dt);   // true: the game gets no input this frame
 // ... inside the host's ImGui frame:
-menu.draw({display_size, pmenu::pick_font(fonts, n, display_size), time_seconds});
+menu.draw({display_size, pmenu::pick_font(fonts.data(), (int)fonts.size(), display_size), time_seconds});
 ```
 
 Pausing is not required. Normally the game keeps running behind the menu and only its input is held back (while
@@ -97,9 +103,15 @@ More that a host can use:
   still undoes that.
 - **Windows that stand on end.** Sizes follow the window's shorter side, and in a window higher than wide the columns
   give way. Pass the whole display size to `pick_font`, not only its height, so that the text follows too.
+- **The font.** `add_fonts` (`ports_menu/fonts.h`) adds Noto Sans Regular, which is inside the library, to the host's atlas in
+  all the sizes below. `FontOptions::after_each` is called for each size, for a host that merges a face of its own into it.
+  The letters are drawn as tall as Roboto Medium's at the same size, for which the menu's layout was made, and lines are no
+  higher for it. A host may as well bake a font of its own. `tools/make_font.sh` makes the font's file in `src/` again; it
+  needs fontTools.
 - **Text sizes.** Fonts baked at 15, 16, 18, 22, 23, 27, 30, 33, 40, 45, 50, 62 and 76 pixels give the menu the size it wants
   in every window: 15 at 720 lines, 16 at 800, 23 at 1080, 30 at 1440, 45 at 2160. With fewer it takes the next smaller one.
   A host that lets the player choose gives `pick_font` a `TextSize`: `Large` and `Larger` are 22 and 27 at 720 lines.
+  `text_size_of` makes one of the word in the settings file ("large", "larger").
 - **Lists.** `ListItem::second` is a second, dimmer line under an item's title, a translation for example. A
   `ListPage` given a `version` function asks for its items again whenever that number changes while it is shown.
 - **Rows to read.** A text row with `takes_cursor` can be stepped onto, so that its help can show a long path in full.
@@ -186,7 +198,8 @@ How a game takes it:
    it does not bring a second SDL into the game).
 2. Its own code: the table of settings (label, values, default, ini key, what a change does), which rows are on which page,
    the rows of the keys page, and the words that name the game.
-3. An `OverlayHost`: window, drawer, input system, baked fonts, how to quit, how to run something later on the UI thread.
+3. An `OverlayHost`: window, drawer, input system, the fonts `add_fonts` gave when the drawer's atlas was filled,
+   how to quit, how to run something later on the UI thread.
 4. From its renderer: a hook before each overlay draw (`Frame`), one outside the overlay's pass where textures may be made
    (`PrepareOverlay`), a way to run something while it draws nothing (`between_draws`), and its size in pixels. For live
    window sizes and V-Sync it has to follow a resize and a changed present mode between two pictures.
@@ -238,7 +251,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 23".
+passed, 0 tests failed out of 25".
 
 ## The test host
 
@@ -247,6 +260,7 @@ passed, 0 tests failed out of 23".
     pmenu_host --script testhost/scripts/<name>.txt --out <folder>    scripted, with a picture per "shot"
                                                                        (the folder has to exist)
     pmenu_host --window                                                an SDL3 window (built with PMENU_SDL3_DIR)
+    ... --font <file.ttf>                                              with another font than the library's own
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
 needs no GPU and sends nothing to any window. (Of `rexglue/` only the ini editing,
@@ -265,7 +279,7 @@ Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|
 stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
 "Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
 the window mode has it, a script starts without), `theme light|default` (builds it again with a
-host's own colours, or the library's), `text-size normal|largest`, `status <text>`, `click <x> <y> [right]`,
+host's own colours, or the library's), `text-size normal|large|largest`, `status <text>`, `click <x> <y> [right]`,
 `mark` (remembers the tick and the settings file),
 `shot <name>`, and `expect` (open, paused, owns, draws, quit, value, shown, applied, focus, waiting, status, ticks-same,
 ticks-moved, game-input, ini, file-has, file-same, log, log-count).

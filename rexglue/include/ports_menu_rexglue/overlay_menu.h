@@ -60,7 +60,7 @@ struct OverlayHost {
   rex::ui::Window* window = nullptr;
   rex::ui::ImGuiDrawer* drawer = nullptr;
   std::function<rex::input::InputSystem*()> input;     // null once the game shuts down
-  std::vector<ImFont*> fonts;                          // baked in the drawer's atlas, smallest first
+  std::vector<ImFont*> fonts;                          // baked in the drawer's atlas, smallest first: add_fonts (fonts.h)
   std::function<void(std::function<void()>)> later;    // runs it on the UI thread, not from inside this call
   // Runs a function while the renderer draws nothing, or answers false at once when it is busy. One call must not wait:
   // the UI thread must not wait inside the renderer's lock for a present into its own window. (To open and to close, the menu

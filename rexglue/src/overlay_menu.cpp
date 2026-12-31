@@ -462,8 +462,7 @@ void OverlayMenu::Draw(float width, float height, double time) {
 // shown shrunk (a Steam Deck's screen) needs nothing extra.
 ImFont* OverlayMenu::PickFont(ImVec2 display) {
   const std::string size = host_.text_size ? host_.text_size() : std::string("normal");
-  const TextSize wanted = size == "larger" ? TextSize::Larger : size == "large" ? TextSize::Large : TextSize::Normal;
-  ImFont* const font = pick_font(host_.fonts.data(), int(host_.fonts.size()), display, wanted, menu_->theme());
+  ImFont* const font = pick_font(host_.fonts.data(), int(host_.fonts.size()), display, text_size_of(size), menu_->theme());
   if (font == nullptr) return nullptr;
   if (const int key = int(font->LegacySize) * 100000 + int(display.y); key != font_logged_) {
     font_logged_ = key;

@@ -34,7 +34,8 @@ add_library(ports_menu STATIC
   src/model.cpp
   src/shortcut.cpp
   src/pages.cpp
-  src/menu.cpp)
+  src/menu.cpp
+  src/fonts.cpp)
 target_include_directories(ports_menu PUBLIC include)
 if(PMENU_IMGUI_TARGET)
   target_include_directories(ports_menu PUBLIC $<TARGET_PROPERTY:${PMENU_IMGUI_TARGET},INTERFACE_INCLUDE_DIRECTORIES>)
@@ -62,6 +63,11 @@ if(PMENU_BUILD_TESTHOST)
   add_executable(pmenu_unit_tests tests/unit_tests.cpp testhost/soft_raster.cpp)
   target_include_directories(pmenu_unit_tests PRIVATE testhost)
   target_link_libraries(pmenu_unit_tests PRIVATE ports_menu pmenu_imgui)
+  add_executable(pmenu_font_tests tests/font_tests.cpp)
+  target_link_libraries(pmenu_font_tests PRIVATE ports_menu pmenu_imgui)
+  # a host with fonts of its own: the library's font must not be in its program
+  add_executable(pmenu_own_fonts_tests tests/own_fonts_tests.cpp)
+  target_link_libraries(pmenu_own_fonts_tests PRIVATE ports_menu pmenu_imgui)
   # of rexglue/ the files that need nothing of the SDK
   add_executable(pmenu_ini_edit_tests tests/ini_edit_tests.cpp rexglue/src/ini_edit.cpp)
   target_include_directories(pmenu_ini_edit_tests PRIVATE rexglue/include)
@@ -101,7 +107,6 @@ if(PMENU_BUILD_TESTHOST)
   add_executable(pmenu_host ${host_sources})
   target_link_libraries(pmenu_host PRIVATE ports_menu pmenu_imgui)
   target_compile_definitions(pmenu_host PRIVATE
-    PMENU_DEFAULT_FONT="${PMENU_IMGUI_DIR}/misc/fonts/Roboto-Medium.ttf"
     PMENU_SAMPLE_INI="${CMAKE_CURRENT_SOURCE_DIR}/testhost/sample.ini")
   if(PMENU_SDL3_DIR)
     target_compile_definitions(pmenu_host PRIVATE PMENU_HAVE_SDL3=1)
@@ -111,6 +116,9 @@ if(PMENU_BUILD_TESTHOST)
 
   enable_testing()
   add_test(NAME unit COMMAND pmenu_unit_tests)
+  add_test(NAME fonts COMMAND pmenu_font_tests)
+  add_test(NAME own_fonts COMMAND pmenu_own_fonts_tests "${CMAKE_CURRENT_SOURCE_DIR}/src/font_noto_sans.inc"
+    $<TARGET_FILE:pmenu_font_tests> $<TARGET_FILE:pmenu_own_fonts_tests> $<TARGET_FILE:pmenu_overlay_menu_tests>)
   add_test(NAME ini_edit COMMAND pmenu_ini_edit_tests)
   add_test(NAME wheel_table COMMAND pmenu_wheel_table_tests)
   add_test(NAME wheel_pages COMMAND pmenu_wheel_pages_tests)

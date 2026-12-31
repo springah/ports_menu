@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "draw_util.h"
+#include "text_sizes.h"
 
 namespace pmenu {
 
@@ -44,13 +45,17 @@ ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const T
 
 ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, TextSize size, const Theme& theme) {
   if (size == TextSize::Normal) return pick_font(fonts, count, display, theme);
-  static constexpr float kSteps[] = {15.0f, 18.0f, 22.0f, 27.0f, 33.0f, 40.0f, 50.0f, 62.0f, 76.0f};
+  using detail::kSteps;
   constexpr int kCount = (int)std::size(kSteps);
   const float scale = layout_scale(display), limit = theme.row_height * scale * 0.92f;
   int at = 0;
   while (at + 1 < kCount && kSteps[at + 1] <= theme.large_from_px * scale + 0.5f) ++at;
   for (int up = size == TextSize::Larger ? 2 : 1; up > 0 && at + 1 < kCount && kSteps[at + 1] <= limit; --up) ++at;
   return font_up_to(fonts, count, kSteps[at]);
+}
+
+TextSize text_size_of(std::string_view word) {
+  return word == "larger" ? TextSize::Larger : word == "large" ? TextSize::Large : TextSize::Normal;
 }
 
 Menu::Menu(Model& model, Store* store, Hooks hooks, Theme theme)

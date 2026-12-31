@@ -13,6 +13,10 @@
 
 namespace testhost {
 
+// The fonts of the host's pictures: the library's own (pmenu::add_fonts), or the TrueType file `path` names, baked the same way,
+// to see the menu with another font.
+std::vector<ImFont*> host_fonts(ImFontAtlas& atlas, const std::string& path);
+
 pmenu::NoticeAt notice_place(const std::string& word);   // "top" (and anything else), "bottom", "top_left" ... "bottom_right"
 
 struct Host {
@@ -34,7 +38,7 @@ struct Host {
   bool pause_hook = false;        // give the menu the optional pause hook (set before build_menu)
   bool use_extras = false;        // one more entry, "Extra" (set before build_menu); the window mode has it
   bool light_theme = false;       // a host with colours of its own (set before build_menu)
-  bool largest_text = false;      // TextSize::Larger
+  pmenu::TextSize text_size = pmenu::TextSize::Normal;
   bool device_gone = false;      // "Use the device" has been off: back on only at the next start
   bool test_runs = false;         // the made-up thing that must not go on once its page is left
   bool paused = false;

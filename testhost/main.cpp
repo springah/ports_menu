@@ -3,6 +3,8 @@
 //   pmenu_host --script <file> --out <folder> [--font <ttf>]   run a script; pictures and settings.ini go to <folder>
 //   pmenu_host --window [--font <ttf>]                         an SDL3 window (only when built with SDL3)
 //
+// The text is in the library's own font, or in the one --font names.
+//
 // The scripted mode feeds the library's own input structures from the script (no key or mouse events are sent to
 // any window) and draws each picture with a small software renderer.
 #include <cstdio>
@@ -16,6 +18,7 @@
 
 #include "host.h"
 #include "imgui.h"
+#include "ports_menu/fonts.h"
 #include "soft_raster.h"
 
 #ifdef PMENU_HAVE_SDL3
@@ -26,24 +29,7 @@ namespace {
 
 using namespace testhost;
 
-const float kFontSizes[] = {15.0f, 16.0f, 18.0f, 22.0f, 23.0f, 27.0f, 30.0f, 33.0f, 40.0f, 45.0f, 50.0f, 62.0f, 76.0f};
 std::vector<ImFont*> g_fonts;
-
-void bake_fonts(const std::string& font_path) {
-  ImGuiIO& io = ImGui::GetIO();
-  for (float sz : kFontSizes) {
-    ImFontConfig fc;
-    fc.OversampleH = 1;
-    fc.OversampleV = 1;
-    fc.PixelSnapH = true;
-    ImFont* f = font_path.empty() ? nullptr : io.Fonts->AddFontFromFileTTF(font_path.c_str(), sz, &fc);
-    if (!f) {
-      fc.SizePixels = sz;
-      f = io.Fonts->AddFontDefault(&fc);
-    }
-    g_fonts.push_back(f);
-  }
-}
 
 std::vector<std::string> words(const std::string& line) {
   std::vector<std::string> out;
@@ -267,8 +253,8 @@ struct Runner {
     } else if (c == "status") {   // status <text>: what a host says by the buttons
       host->menu->status(arg(1), false);
       frames(1);
-    } else if (c == "text-size") {  // text-size normal|largest: the size of all text
-      host->largest_text = arg(1) == "largest";
+    } else if (c == "text-size") {  // text-size normal|large|largest: the size of all text
+      host->text_size = arg(1) == "largest" ? pmenu::TextSize::Larger : pmenu::text_size_of(arg(1));
       frames(2);
     } else if (c == "rule") {
       host->menu->save_rule = arg(1) == "savebutton" ? pmenu::SaveRule::SaveButton : pmenu::SaveRule::OnClose;
@@ -337,7 +323,7 @@ struct Runner {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string script, out_dir = ".", font = PMENU_DEFAULT_FONT, ini_template = PMENU_SAMPLE_INI;
+  std::string script, out_dir = ".", font, ini_template = PMENU_SAMPLE_INI;
   bool window = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -347,9 +333,9 @@ int main(int argc, char** argv) {
     else if (a == "--font") font = next();
     else if (a == "--window") window = true;
   }
-  {
-    std::ifstream probe(font, std::ios::binary);
-    if (!probe) font.clear();   // ImGui's own font then
+  if (!font.empty() && !std::ifstream(font, std::ios::binary)) {
+    std::printf("cannot read %s\n", font.c_str());
+    return 2;
   }
   const std::string ini_path = out_dir + "/settings.ini";
   {
@@ -376,7 +362,7 @@ int main(int argc, char** argv) {
   io.IniFilename = nullptr;
   io.LogFilename = nullptr;
   ImGui::StyleColorsDark();
-  bake_fonts(font);
+  g_fonts = host_fonts(*io.Fonts, font);
   unsigned char* px = nullptr;
   int fw = 0, fh = 0;
   io.Fonts->GetTexDataAsRGBA32(&px, &fw, &fh);   // the atlas is built once, here, before any frame
