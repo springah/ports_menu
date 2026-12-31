@@ -83,6 +83,12 @@ if(PMENU_BUILD_TESTHOST)
   target_compile_features(pmenu_wheel_pages_tests PRIVATE cxx_std_20)
   target_compile_definitions(pmenu_wheel_pages_tests PRIVATE PMENU_REXGLUE_WHEEL=1)
   target_link_libraries(pmenu_wheel_pages_tests PRIVATE ports_menu pmenu_imgui)
+  # the rows that several games have, as players' files need them
+  add_executable(pmenu_common_settings_tests tests/common_settings_tests.cpp rexglue/src/common_settings.cpp
+    rexglue/src/cvar_settings.cpp rexglue/src/ini_edit.cpp)
+  target_include_directories(pmenu_common_settings_tests PRIVATE tests/fake_sdk rexglue/include)
+  target_compile_features(pmenu_common_settings_tests PRIVATE cxx_std_20)
+  target_link_libraries(pmenu_common_settings_tests PRIVATE ports_menu pmenu_imgui)
   # the menu's life on the overlay, over a stand-in for the SDK's window and drawer
   add_executable(pmenu_overlay_menu_tests tests/overlay_menu_tests.cpp rexglue/src/overlay_menu.cpp rexglue/src/cvar_settings.cpp
     rexglue/src/ini_edit.cpp)
@@ -122,6 +128,7 @@ if(PMENU_BUILD_TESTHOST)
   add_test(NAME ini_edit COMMAND pmenu_ini_edit_tests)
   add_test(NAME wheel_table COMMAND pmenu_wheel_table_tests)
   add_test(NAME wheel_pages COMMAND pmenu_wheel_pages_tests)
+  add_test(NAME common_settings COMMAND pmenu_common_settings_tests)
   add_test(NAME overlay_menu COMMAND pmenu_overlay_menu_tests)
   file(GLOB host_scripts "${CMAKE_CURRENT_SOURCE_DIR}/testhost/scripts/*.txt")
   foreach(s ${host_scripts})

@@ -24,7 +24,7 @@
 // to appear says how long.
 // PMENU_TEST_SLOW_DRAW=<ms> in the environment makes every present that much longer, as a slow graphics card does.
 //
-// Settings with these ids are looked after when the game has them:
+// Settings with these ids are looked after when the game has them (common_settings.h declares both):
 //   "fullscreen"    follows the cvar of that name, however it was changed; its apply is FullscreenApply()
 //   "window_size"   its apply is WindowSizeApply(), and the row's help says what the window really is (window_size.h)
 #pragma once

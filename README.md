@@ -182,6 +182,7 @@ submodules.
 |---|---|
 | `overlay_menu.h` | `OverlayMenu`: the menu's life on the SDK's ImGui overlay, the input claim, the achievements requests, the unlock notice, saving before the game ends. Start here: its top says who calls what, and when |
 | `cvar_settings.h` | settings over the SDK's cvars, and a store that changes the port's ini file in place |
+| `common_settings.h` | the settings that several games have, each declared once: Fullscreen, Window size, V-Sync, Frame rate, Antialiasing, Menu text size and others. One function for each row; the game takes those it has and gives what only it knows. Also the rows "V-Sync now" and "Antialiasing now" |
 | `keys_page.h` | the keyboard keys page over the `keybind_*` cvars, and the SDK's names for keys |
 | `achievements_page.h` | the list the SDK's AchievementManager keeps |
 | `wheel_pages.h` | the steering wheel pages over the SDK's `wheel_*` settings: the settings, pedals and buttons set by pressing them, up to four buttons for one action, live readings, a force test. A game leaves rows out and gives its own words. Built with `PMENU_REXGLUE_WHEEL` |
@@ -196,8 +197,9 @@ How a game takes it:
    `PMENU_REXGLUE_TARGETS` (`rex::runtime`), `add_subdirectory` the top folder of this repository (not
    `rexglue/`), link `ports_menu_rexglue` and, as before, the SDK (on Linux this library takes only its headers, so that
    it does not bring a second SDL into the game).
-2. Its own code: the table of settings (label, values, default, ini key, what a change does), which rows are on which page,
-   the rows of the keys page, and the words that name the game.
+2. Its own code: its table of settings, from `common_settings.h` where a row is there, else declared by itself (label, values,
+   default, ini key), with what a change does; which rows are on which page, the rows of the keys page, and the words that name
+   the game.
 3. An `OverlayHost`: window, drawer, input system, the fonts `add_fonts` gave when the drawer's atlas was filled,
    how to quit, how to run something later on the UI thread.
 4. From its renderer: a hook before each overlay draw (`Frame`), one outside the overlay's pass where textures may be made
@@ -251,7 +253,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 25".
+passed, 0 tests failed out of 26".
 
 ## The test host
 
@@ -264,8 +266,8 @@ passed, 0 tests failed out of 25".
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
 needs no GPU and sends nothing to any window. (Of `rexglue/` only the ini editing,
-the store, the wheel pages and the menu's dialog on the overlay with its notices are tested here, the last three over a
-stand-in for the SDK calls they make (`tests/fake_sdk`), in which the window, the renderer and the UI thread are all on one
+the store, the settings of `common_settings.h`, the wheel pages and the menu's dialog on the overlay with its notices are
+tested here, all but the ini editing over a stand-in for the SDK calls they make (`tests/fake_sdk`), in which the window, the renderer and the UI thread are all on one
 thread: it shows what is done, not how the real ones fit together in time. The rest needs the SDK and has been tried in the
 two games that use it: by script, on Windows, and one of them on Linux with a software renderer and on a Steam Deck in
 Desktop Mode. Never by hand or with a real pad or wheel.

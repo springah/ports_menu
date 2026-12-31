@@ -8,6 +8,7 @@ endforeach()
 
 add_library(ports_menu_rexglue STATIC
   src/achievements_page.cpp
+  src/common_settings.cpp
   src/cvar_settings.cpp
   src/ini_edit.cpp
   src/input_reader.cpp
