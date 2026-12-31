@@ -23,13 +23,14 @@ struct FontOptions {
   std::function<void(ImFontAtlas& atlas, ImFont* font, float px)> after_each;
 };
 
-// Adds the font to the host's atlas in every size the menu asks for (15, 16, 18, 22, 23, 27, 30, 33, 40, 45, 50, 62 and 76 pixels)
-// and returns the sizes, smallest first: for pick_font, and for whatever else the host writes in the menu's look. They live in the
-// atlas, until it or its fonts are cleared, and are pushed at their LegacySize like any other font.
+// Adds the font to the host's atlas in every size the menu asks for (12, 13, 14, 15, 16, 18, 19, 20, 22, 23, 25, 27, 30, 33, 37, 40,
+// 45, 50 and 62 pixels, and 76, which it once did) and returns the sizes, smallest first: for pick_font, and for whatever else the
+// host writes in the menu's look. They live in the atlas, until it or its fonts are cleared, and are pushed at their LegacySize like
+// any other font.
 //
 // It only adds fonts: the texture is made and uploaded by the host, as before. A host whose renderer cannot add letters later
 // has to call it before it asks for the atlas's pixels. Fonts that are in the atlas already stay, and stay the default;
-// in an empty atlas the first of these becomes ImGui's default font. Call it on the thread that owns the atlas. Call it once for
+// in an empty atlas the one of 15 pixels becomes ImGui's default font. Call it on the thread that owns the atlas. Call it once for
 // each atlas.
 //
 // The size is the height of a line, as with every font in ImGui. The letters are drawn larger in that line than the font file has

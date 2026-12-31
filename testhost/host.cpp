@@ -234,6 +234,7 @@ void Host::build_menu() {
     theme.selected_bg = ImVec4(0.74f, 0.80f, 0.88f, 1.0f);   // the same as the frames: only outlines can show those
     theme.text = ImVec4(0.08f, 0.08f, 0.10f, 1.0f);
   }
+  if (same_rows) theme.small_rows = theme.tiny_rows = 1.0f;
   menu = std::make_unique<Menu>(model, store.get(), hooks, theme);
   menu->notice_at = notice_place(model.get("notice_position"));
   menu->footer_text = "test host 0.1";
@@ -485,6 +486,7 @@ void Host::frame(const RawInput& in, float dt, ImVec2 display, ImFont* const* fo
   f.display = display;
   f.font = pick_font(fonts, font_count, display, text_size);
   f.time = time;
+  f.text_size = text_size;
   menu->draw(f);
   ImGui::Render();
 }

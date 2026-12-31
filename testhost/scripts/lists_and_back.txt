@@ -51,7 +51,7 @@ click 800 300 right
 expect focus "pane:Extra/Something that runs"
 expect open yes
 # the largest text, and a window on end
-text-size largest
+text-size large
 open-at Display
 nav up 9
 nav down 2

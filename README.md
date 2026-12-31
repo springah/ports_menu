@@ -108,10 +108,12 @@ More that a host can use:
   The letters are drawn as tall as Roboto Medium's at the same size, for which the menu's layout was made, and lines are no
   higher for it. A host may as well bake a font of its own. `tools/make_font.sh` makes the font's file in `src/` again; it
   needs fontTools.
-- **Text sizes.** Fonts baked at 15, 16, 18, 22, 23, 27, 30, 33, 40, 45, 50, 62 and 76 pixels give the menu the size it wants
-  in every window: 15 at 720 lines, 16 at 800, 23 at 1080, 30 at 1440, 45 at 2160. With fewer it takes the next smaller one.
-  A host that lets the player choose gives `pick_font` a `TextSize`: `Large` and `Larger` are 22 and 27 at 720 lines.
-  `text_size_of` makes one of the word in the settings file ("large", "larger").
+- **Text sizes.** Fonts baked at 12, 13, 14, 15, 16, 18, 19, 20, 22, 23, 25, 27, 30, 33, 37, 40, 45, 50 and 62 pixels give the menu
+  the size it wants in every window: 15 at 720 lines, 16 at 800, 23 at 1080, 30 at 1440, 45 at 2160. With fewer it takes the next
+  smaller one. A host that lets the player choose gives `pick_font` and `Frame::text_size` a `TextSize`: `Tiny`, `Small`, `Normal`
+  or `Large` (12, 13, 15 and 22 at 720 lines). `text_size_of` makes one of the word in the settings file ("tiny", "small",
+  "normal", "large"; "larger" of older files is `Large`), `text_size_word` the word of a size. With small text the rows and the
+  notices get a little lower too: `Theme::small_rows` and `tiny_rows`.
 - **Lists.** `ListItem::second` is a second, dimmer line under an item's title, a translation for example. A
   `ListPage` given a `version` function asks for its items again whenever that number changes while it is shown.
 - **Rows to read.** A text row with `takes_cursor` can be stepped onto, so that its help can show a long path in full.
@@ -121,7 +123,8 @@ More that a host can use:
   a place of its own: the top or the bottom, in the middle or in a corner. `Hooks::notice_shown` is called once for each when it first
   appears. In each place three are up at a time and the others wait. They have the menu's look; `Theme::notice_border` and
   `Theme::notice_title` are the colours of the outline and the heading. With a heading a notice has a fixed width; without one
-  (an empty title) it is as wide as its text, which may hold line breaks. The menu need not be open, or ever have been.
+  (an empty title) it is as wide as its text up to that width, and the text may hold line breaks and no-break spaces (U+00A0, between
+  a key's name and what it does, say). The width grows and shrinks with `Frame::text_size`, up to 0.45 of the window's. The menu need not be open, or ever have been.
 - **Notices that stay.** `Menu::notice_keep` shows one until `notice_drop`, for a count that runs or a line for the length of a
   race. `notice_text` puts other words in one that is up, also in a timed one, whose time then starts again:
 
@@ -135,8 +138,8 @@ if (!menu.notice_text(line, "", text))   // false: it is not up any more
   line = menu.notice_in(pmenu::NoticeAt::BottomCentre, "", text, pmenu::Icon(), 10.0f);
 ```
 
-  All of these are only for the thread that draws the menu. The texture of a notice's icon has to exist before the next
-  `draw`, and until the notice is gone.
+  `notice_up` only asks whether one is still there. All of these are only for the thread that draws the menu. The texture of a
+  notice's icon has to exist before the next `draw`, and until the notice is gone.
 - **Pages that ask.** `AskPage` is a title, a few lines of text and one to three buttons, the cursor on the safe one.
   The page closes and then the button's function runs:
 
@@ -245,8 +248,8 @@ How a game takes it:
 A menu without an achievements page is fine: the game's own request is then turned down at once. Other dialogs may be on
 the same drawer; they hear nothing of the window only while the menu is open (`OverlayHost::drawer_z_order`, if the
 drawer was not made with 64), and one that comes up during a notice from a moment after it is first drawn. The game's own
-notices go through `OverlayMenu::NoticeIn`, `NoticeKeep`, `NoticeText` and `NoticeDrop`, which take its lock; its header says
-which threads may call them, and when `menu().notice` will do.
+notices go through `OverlayMenu::NoticeIn`, `NoticeKeep`, `NoticeText`, `NoticeUp` and `NoticeDrop`, which take its lock; its
+header says which threads may call them, and when `menu().notice` will do.
 
 Should the menu not get onto the screen for about a second, it closes again and says so in the log, so it never holds the game's
 input unseen. `PMENU_TEST_SLOW_DRAW=<ms>` in the environment makes every present that much longer, to see all this on a
@@ -315,7 +318,8 @@ Script commands: `size`, `open`, `close`, `open-at <entry>`, `nav <up|down|left|
 stand-in game running on behind the menu), `extras on|off` (builds it again with one more entry,
 "Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
 the window mode has it, a script starts without), `theme light|default` (builds it again with a
-host's own colours, or the library's), `text-size normal|large|largest`, `status <text>`, `click <x> <y> [right]`,
+host's own colours, or the library's), `text-size tiny|small|normal|large`,
+`rows same|lower` (builds it again: whether the rows of small text are lower), `status <text>`, `click <x> <y> [right]`,
 `setup <word>...` (a made-up set-up window comes up in place of the game: `find`, `working`, `done` or `updates`, and what is on it, the words
 are in `testhost/setup_window.cpp`; `setup off` ends it), `setup-say <word>...` (in the one that is up),
 `mark` (remembers the tick and the settings file),

@@ -1,6 +1,7 @@
 // The library's own font: Noto Sans Regular, added to the host's atlas in the menu's sizes.
 #include "ports_menu/fonts.h"
 
+#include <algorithm>
 #include <cstdio>
 
 #include "text_sizes.h"
@@ -37,6 +38,7 @@ std::vector<ImFont*> add_fonts(ImFontAtlas& atlas, const FontOptions& options) {
     fonts.push_back(font);
     if (options.after_each) options.after_each(atlas, font, px);
   }
+  std::sort(fonts.begin(), fonts.end(), [](const ImFont* a, const ImFont* b) { return a->LegacySize < b->LegacySize; });
   return fonts;
 }
 

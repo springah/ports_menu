@@ -69,7 +69,9 @@ HostSetting TextureFilteringSetting(std::function<std::string()> now);   // "app
 HostSetting MuteSetting();
 HostSetting StickSpeedSetting();
 HostSetting KeyRampSetting();
-HostSetting MenuTextSizeSetting(Live game);        // "normal", "large", "larger": what OverlayHost::text_size answers from
+// "tiny", "small", "normal", "large": what OverlayHost::text_size answers from. "larger", in older files, is shown as Large. A game
+// that checks the word it reads from its file does it with text_size_word(text_size_of(word)), or the new ones are lost there.
+HostSetting MenuTextSizeSetting(Live game);
 HostSetting KeyHintsSetting();
 HostSetting LogDetailSetting();
 HostSetting StickLogSetting();

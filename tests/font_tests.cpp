@@ -24,7 +24,7 @@ static int g_checks = 0, g_fails = 0;
     }                                                                     \
   } while (0)
 
-static const std::vector<float> kWanted = {15, 16, 18, 22, 23, 27, 30, 33, 40, 45, 50, 62, 76};
+static const std::vector<float> kWanted = {12, 13, 14, 15, 16, 18, 19, 20, 22, 23, 25, 27, 30, 33, 37, 40, 45, 50, 62, 76};
 
 // Everything the font is cut down to (tools/make_font.sh).
 static std::vector<ImWchar> letters() {
@@ -66,20 +66,25 @@ static void test_sizes() {
   CHECK(fonts.size() == kWanted.size() && after.size() == kWanted.size() && atlas.Fonts.Size == (int)kWanted.size());
   for (size_t i = 0; i < fonts.size() && i < kWanted.size(); ++i) {
     CHECK(fonts[i]->LegacySize == kWanted[i]);
-    CHECK(i < after.size() && after[i].first == fonts[i] && after[i].second == kWanted[i]);
+    CHECK(std::count(after.begin(), after.end(), std::pair<ImFont*, float>(fonts[i], kWanted[i])) == 1);
   }
+  CHECK(atlas.Fonts[0]->LegacySize == 15.0f);   // ImGui's default font in an empty atlas: not the smallest
 
-  struct { float w, h; int normal, large, larger; } const table[] = {{1280, 720, 15, 22, 27},  {1280, 800, 16, 22, 27},  {1600, 900, 18, 27, 33},
-                                                                     {1920, 1080, 23, 33, 40}, {2560, 1440, 30, 40, 50}, {3840, 2160, 45, 62, 76}};
+  struct { float w, h; int tiny, small, normal, large; } const table[] = {
+      {1280, 720, 12, 13, 15, 22},  {1280, 800, 12, 14, 16, 22}, {1600, 900, 13, 15, 18, 27}, {1920, 1080, 16, 19, 23, 33},
+      {2560, 1440, 20, 25, 30, 40}, {3440, 1440, 20, 25, 30, 40}, {3840, 2160, 30, 37, 45, 62}};
   for (const auto& t : table) {
     const auto px = [&](TextSize size) { return (int)pick_font(fonts.data(), (int)fonts.size(), ImVec2(t.w, t.h), size)->LegacySize; };
-    CHECK(px(TextSize::Normal) == t.normal && px(TextSize::Large) == t.large && px(TextSize::Larger) == t.larger);
+    CHECK(px(TextSize::Tiny) == t.tiny && px(TextSize::Small) == t.small && px(TextSize::Normal) == t.normal && px(TextSize::Large) == t.large);
   }
 }
 
 static void test_words() {
-  CHECK(text_size_of("large") == TextSize::Large && text_size_of("larger") == TextSize::Larger);
-  for (const char* word : {"normal", "", "Large", "largest", "x"}) CHECK(text_size_of(word) == TextSize::Normal);
+  const std::pair<const char*, TextSize> words[] = {
+      {"tiny", TextSize::Tiny}, {"small", TextSize::Small}, {"normal", TextSize::Normal}, {"large", TextSize::Large}};
+  for (const auto& [word, size] : words) CHECK(text_size_of(word) == size && std::strcmp(text_size_word(size), word) == 0);
+  CHECK(text_size_of("larger") == TextSize::Large && std::strcmp(text_size_word(text_size_of("larger")), "large") == 0);   // of older files
+  for (const char* word : {"", "Large", "largest", "smaller", "Tiny", " tiny", "x"}) CHECK(text_size_of(word) == TextSize::Normal);
 }
 
 // The atlas stays the host's: nothing is built or handed to a renderer, the host's font stays first, and all of it can be used.
@@ -103,7 +108,7 @@ static void test_atlas_is_the_hosts() {
       }
       CHECK(missing == 0 && empty == 0);
     }
-  CHECK(second[4]->CalcTextSizeA(23.0f, FLT_MAX, 0.0f, "Frame rate").x == first[4]->CalcTextSizeA(23.0f, FLT_MAX, 0.0f, "Frame rate").x);
+  CHECK(second[9]->CalcTextSizeA(23.0f, FLT_MAX, 0.0f, "Frame rate").x == first[9]->CalcTextSizeA(23.0f, FLT_MAX, 0.0f, "Frame rate").x);
 }
 
 // A host's own face goes into each size through after_each, and what is then added is in that size alone.
@@ -175,7 +180,18 @@ static void test_letter_height() {
     CHECK(font->Sources[0]->OversampleH == 2 && font->Sources[0]->OversampleV == 1 && !font->Sources[0]->PixelSnapH);
   }
   // what the letters were measured at when the font was chosen
-  CHECK(std::fabs(letter_height(fonts[4], 'x') - 10.4f) < 0.2f);
+  CHECK(fonts[9]->LegacySize == 23.0f && std::fabs(letter_height(fonts[9], 'x') - 10.4f) < 0.2f);
+  // the smallest there is: under 5 pixels a small letter is hard to read
+  CHECK(letter_height(fonts[0], 'x') > 5.0f);
+}
+
+// All the sizes in one texture that every graphics card takes.
+static void test_atlas_size() {
+  ImFontAtlas atlas;
+  add_fonts(atlas);
+  CHECK(build(atlas));
+  CHECK(atlas.TexData->Width <= 2048 && atlas.TexData->Height <= 2048);
+  std::printf("the atlas is %d x %d\n", atlas.TexData->Width, atlas.TexData->Height);
 }
 
 // The tail of a "g" and of a "|" may reach a little out of the line. Nothing of it is cut off: in a help text as long as its
@@ -333,6 +349,118 @@ static void test_help_ends_with_its_last_line() {
   }
 }
 
+// A notice is as wide as the header says, by the player's text size: at Normal what it always was, wider with Large but not past
+// 0.45 of the window's width, narrower with Small and Tiny. And two on the same edge never lie on each other.
+static ImRect notice_rect(int slot) {
+  const ImGuiWindow* const w = ImGui::FindWindowByName(("##pmenu_notice" + std::to_string(slot)).c_str());
+  return w && w->LastFrameActive == ImGui::GetFrameCount() ? w->Rect() : ImRect();
+}
+
+static void show(Menu& menu, ImVec2 display, TextSize size, int pictures = 3) {
+  ImGuiIO& io = ImGui::GetIO();
+  ImVector<ImFont*>& fonts = io.Fonts->Fonts;
+  for (int i = 0; i < pictures; ++i) {
+    io.DisplaySize = display;
+    io.DeltaTime = 1.0f / 60.0f;
+    ImGui::NewFrame();
+    Frame frame;
+    frame.display = display;
+    frame.font = pick_font(fonts.Data, fonts.Size, display, size);
+    frame.time = 1.0 + 0.3 * i;
+    frame.text_size = size;
+    menu.draw(frame);
+    ImGui::Render();
+  }
+}
+
+static void test_notice_width() {
+  const std::string text =
+      "The first of the lines says what the player has to know before the race begins, the second says it again in other words, and "
+      "the third names the key for it: F4 opens the settings at any time.";
+  const NoticeAt places[] = {NoticeAt::TopCentre, NoticeAt::TopLeft, NoticeAt::TopRight, NoticeAt::BottomLeft, NoticeAt::BottomRight, NoticeAt::BottomCentre};
+  for (const ImVec2 display : {ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(3440, 1440), ImVec2(3840, 2160), ImVec2(1280, 720), ImVec2(720, 1280)}) {
+    const float s = layout_scale(display), normal = std::floor(std::min(500.0f * s, display.x - 24.0f * s));
+    float lines_before = 0.0f;
+    for (const TextSize size : {TextSize::Normal, TextSize::Large, TextSize::Small, TextSize::Tiny}) {
+      Model model;
+      Menu menu(model, nullptr, Hooks());
+      for (const NoticeAt at : places) menu.notice_keep(at, "", text);        // 0 to 5
+      for (const NoticeAt at : places) menu.notice_keep(at, "Heading", "g");   // 6 to 11
+      show(menu, display, size);
+      const float px = pick_font(ImGui::GetIO().Fonts->Fonts.Data, ImGui::GetIO().Fonts->Fonts.Size, display, size)->LegacySize;
+      const float wide = notice_rect(6).GetWidth(), as_text = normal * px / (15.0f * s);
+      if (size == TextSize::Normal) CHECK(wide == normal);
+      if (size == TextSize::Large) CHECK(wide >= normal && std::fabs(wide - std::max(normal, std::min(as_text, 0.45f * display.x))) <= 1.0f);
+      if (size == TextSize::Small || size == TextSize::Tiny) CHECK(wide < normal && std::fabs(wide - as_text) <= 1.0f);
+      std::vector<ImRect> all;
+      for (int i = 0; i < 12; ++i) all.push_back(notice_rect(i));
+      for (int i = 0; i < 12; ++i) {
+        CHECK(all[i].GetArea() > 0.0f && all[i].GetWidth() <= wide && (i < 6 || all[i].GetWidth() == wide));   // one rule for all places
+        CHECK(all[i].Min.x >= 0.0f && all[i].Max.x <= display.x);
+        // (at the same edge never closer than two in a row are; here some at the top meet some at the bottom in the lowest windows)
+        for (int k = 0; k < i; ++k) {
+          const bool same_edge = ((int)places[i % 6] >= (int)NoticeAt::BottomLeft) == ((int)places[k % 6] >= (int)NoticeAt::BottomLeft);
+          ImRect near_to = all[k];
+          near_to.Expand(8.0f * s * (size == TextSize::Tiny ? 0.8f : size == TextSize::Small ? 0.9f : 1.0f) - 1.0f);
+          CHECK(!same_edge || !all[i].Overlaps(near_to));
+        }
+      }
+      // about as many lines at every size: the same words in a box that goes with them (Large may be held back by the window)
+      const float lines = std::round(all[5].GetHeight() / px);
+      if (size == TextSize::Normal) lines_before = lines;
+      CHECK(lines <= lines_before + (size == TextSize::Large ? 2.0f : 1.0f));
+    }
+  }
+  // the text size changes while one is up: it takes its new width at once, both ways
+  Model model;
+  Menu menu(model, nullptr, Hooks());
+  menu.notice_keep(NoticeAt::BottomCentre, "", text);
+  float before = 0.0f;
+  for (const TextSize size : {TextSize::Normal, TextSize::Tiny, TextSize::Large, TextSize::Normal}) {
+    show(menu, ImVec2(1920, 1080), size);
+    const float wide = notice_rect(0).GetWidth();
+    CHECK(size == TextSize::Tiny ? wide <= 750.0f * 16.0f / 22.5f : size == TextSize::Large ? wide > 750.0f : wide <= 750.0f && wide > 600.0f);
+    CHECK(wide != before);
+    before = wide;
+  }
+}
+
+// A no-break space keeps the words beside it on one line, where a space lets them part: at every width a line may end at.
+static void test_no_break_space() {
+  const std::string nbsp = "\xC2\xA0";
+  int parted = 0, kept = 0;
+  for (ImFont* const font : ImGui::GetIO().Fonts->Fonts) {
+    const float px = font->LegacySize;
+    const std::string plain = "aaa bbb F4 settings", joined = "aaa bbb F4" + nbsp + "settings";
+    const float least = font->CalcTextSizeA(px, FLT_MAX, 0.0f, "F4 settings").x + 2.0f, all = font->CalcTextSizeA(px, FLT_MAX, 0.0f, plain.c_str()).x;
+    CHECK(font->GetFontBaked(px)->FindGlyphNoFallback(0xA0) != nullptr);
+    for (float wrap = least; wrap < all; wrap += 1.0f) {
+      const auto ends = [&](const std::string& s) { return size_t(font->CalcWordWrapPosition(px, s.c_str(), s.c_str() + s.size(), wrap) - s.c_str()); };
+      parted += ends(plain) == plain.find(" settings");
+      const size_t end = ends(joined);
+      kept += end == joined.find(" F4");
+      CHECK(end <= joined.find(" F4"));   // the two go to the next line together
+    }
+  }
+  CHECK(parted > 0 && kept > 0);
+  // and in a notice, read back from what is drawn: the "S" is in the line of the "F"
+  for (const bool join : {false, true}) {
+    int apart = 0;
+    for (int fill = 20; fill < 60; ++fill) {
+      Model model;
+      Menu menu(model, nullptr, Hooks());
+      menu.notice_keep(NoticeAt::BottomCentre, "", std::string((size_t)fill, 'n') + " F4" + (join ? nbsp : std::string(" ")) + "Settings");
+      show(menu, ImVec2(1280, 800), TextSize::Large);
+      ImFont* const font = pick_font(ImGui::GetIO().Fonts->Fonts.Data, ImGui::GetIO().Fonts->Fonts.Size, ImVec2(1280, 800), TextSize::Large);
+      float box = 0.0f;
+      const std::vector<float> f = lines_with(font, 'F', &box), s = lines_with(font, 'S', &box);
+      CHECK(f.size() == 1 && s.size() == 1);
+      apart += f.size() == 1 && s.size() == 1 && std::fabs(f[0] - s[0]) > 1.0f;
+    }
+    CHECK(join ? apart == 0 : apart > 0);
+  }
+}
+
 int main() {
   ImGui::CreateContext();
   test_sizes();
@@ -341,8 +469,11 @@ int main() {
   test_merging();
   test_line_in_the_font();
   test_letter_height();
+  test_atlas_size();
   test_nothing_is_cut();
-  test_help_ends_with_its_last_line();   // (with the fonts of the test before it)
+  test_help_ends_with_its_last_line();   // (with the fonts of the test before it, and so the next two)
+  test_notice_width();
+  test_no_break_space();
   ImGui::DestroyContext();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;

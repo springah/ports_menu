@@ -97,7 +97,7 @@ nav rb 2
 nav down 2
 status "Import: A made-up song with a long name, as some files have it, with the band, the record, the year and all the rest of it 01.mp3, from the next start."
 shot foot_long_status
-text-size largest
+text-size large
 shot foot_long_status_largest
 status "Installed. It runs from the next start."
 shot foot_largest

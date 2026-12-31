@@ -29,7 +29,7 @@ static int g_checks = 0, g_fails = 0;
   } while (0)
 
 static std::vector<ImFont*> g_fonts;
-static const TextSize kTextSizes[] = {TextSize::Normal, TextSize::Large, TextSize::Larger};
+static const TextSize kTextSizes[] = {TextSize::Normal, TextSize::Large, TextSize::Small, TextSize::Tiny};
 // the four that matter most first
 static const ImVec2 kDisplays[] = {{1280, 800}, {1920, 1080}, {3440, 1440}, {3840, 2160}, {1280, 720}, {2560, 1440}};
 
@@ -380,7 +380,7 @@ static void test_background_and_field() {
 // A line in the foot that goes from one line to two and back: after the first time the page stands still and nothing is cut.
 static void test_foot_that_changes() {
   for (const ImVec2 display : {kDisplays[0], kDisplays[1], kDisplays[2], kDisplays[3]})
-    for (const TextSize size : {TextSize::Normal, TextSize::Larger}) {
+    for (const TextSize size : kTextSizes) {
       bool pending = true, seen = true;
       const auto draw = [&](bool two, int page) {
         SetupLook look = look_for(display, size, page);
@@ -431,7 +431,7 @@ static void test_text_page_scrolls() {
   ImGuiIO& io = ImGui::GetIO();
   bool pending = true, with_button = false;
   const auto draw = [&] {
-    SetupLook look = look_for(display, TextSize::Larger, with_button ? 1 : 0);
+    SetupLook look = look_for(display, TextSize::Large, with_button ? 1 : 0);
     look.take_focus = pending;
     SetupWindow window("Long", look);
     if (with_button) setup_button("In the page");
@@ -475,7 +475,7 @@ static void test_text_page_scrolls() {
   CHECK(at() == 0.0f);
 
   const auto never_asks = [&](int page) {
-    SetupLook look = look_for(display, TextSize::Larger, page);
+    SetupLook look = look_for(display, TextSize::Large, page);
     look.take_focus = true;
     SetupWindow window("Long", look);
     for (int i = 0; i < 80; ++i) setup_text("A line.");

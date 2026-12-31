@@ -253,9 +253,15 @@ struct Runner {
     } else if (c == "status") {   // status <text>: what a host says by the buttons
       host->menu->status(arg(1), false);
       frames(1);
-    } else if (c == "text-size") {  // text-size normal|large|largest: the size of all text
-      host->text_size = arg(1) == "largest" ? pmenu::TextSize::Larger : pmenu::text_size_of(arg(1));
+    } else if (c == "text-size") {  // text-size tiny|small|normal|large: the size of all text
+      host->text_size = pmenu::text_size_of(arg(1));
+      if (arg(1) != pmenu::text_size_word(host->text_size)) check(false, "line " + std::to_string(line_no) + ": text-size " + arg(1), "unknown word");
       frames(2);
+    } else if (c == "rows") {   // rows same|lower: the menu is built again, with small text in the rows of the normal one or in lower ones
+      if (host->menu->is_open()) host->menu->close();
+      host->same_rows = arg(1) == "same";
+      host->build_menu();
+      frames(1);
     } else if (c == "setup") {   // setup <word>...: the made-up set-up window comes up anew with these; setup off: it is gone
       host->setup = arg(1) == "off" ? nullptr : std::make_unique<testhost::SetupPages>(host->log);
       for (size_t i = 1; host->setup && i < w.size(); ++i)

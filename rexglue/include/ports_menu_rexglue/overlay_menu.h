@@ -75,7 +75,7 @@ struct OverlayHost {
   std::function<void(const char* source)> quit;
   std::function<void(bool up)> screen_up;              // the menu opened / closed (on the thread that presents). Optional
   std::function<void(bool on)> set_fullscreen;         // to the window, not from inside this call
-  std::function<std::string()> text_size;              // "large" and "larger": see TextSize. Optional
+  std::function<std::string()> text_size;              // "tiny", "small", "normal", "large": see TextSize. Optional
   std::string version;                                 // "1.2.3", at the right of the hint line
   std::string in_use_note;                             // ends the log line that says the menu is in use
 
@@ -140,6 +140,7 @@ class OverlayMenu {
   int NoticeIn(NoticeAt at, std::string title, std::string body = std::string(), Icon icon = Icon(), float seconds = 0.0f);
   int NoticeKeep(NoticeAt at, std::string title, std::string body = std::string(), Icon icon = Icon());
   bool NoticeText(int handle, const std::string& title, const std::string& body = std::string());
+  bool NoticeUp(int handle) const;
   void NoticeDrop(int handle);
 
   // The achievements key: opens the menu on that page, or closes it there. Before Frame, on its thread.
@@ -182,7 +183,7 @@ class OverlayMenu {
   ImFont* PickFont(ImVec2 display);
 
   OverlayHost host_;
-  std::recursive_mutex mutex_;   // Frame and Draw on the presenting thread; SaveNow on the UI thread
+  mutable std::recursive_mutex mutex_;   // Frame and Draw on the presenting thread; SaveNow on the UI thread
   Model model_;
   std::unique_ptr<Store> store_;
   std::unique_ptr<InputReader> input_;

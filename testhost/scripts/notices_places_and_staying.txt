@@ -86,7 +86,7 @@ size 3840 2160
 frames 2
 shot w2160_notices
 wait 5
-text-size largest
+text-size large
 size 1280 720
 notice-at bottom line "" "The other player has left the race.\nThe race goes on without them." 10
 notice-at top start "" "First start on this PC.\nThe pictures of the game are prepared once,\nwhich takes a minute or two." 10

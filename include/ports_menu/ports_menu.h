@@ -538,7 +538,7 @@ class ListPage final : public Page {
 // ------------------------------------------------------------------------------------------------------------------
 struct Theme {
   float text_px = 15.0f;              // the text size at scale 1 (the host bakes fonts; see pick_font)
-  float large_from_px = 18.0f;        // ... and what TextSize::Large and Larger are one and two steps up from
+  float large_from_px = 18.0f;        // ... and what TextSize::Large is one step up from
   float width = 900.0f;               // the menu window
   float max_height = 640.0f;          // ... never taller than this, nor than the display less a margin
   float margin = 12.0f;
@@ -548,6 +548,10 @@ struct Theme {
   ImVec2 window_padding = ImVec2(16.0f, 14.0f);
   ImVec2 item_spacing = ImVec2(10.0f, 6.0f);
   float row_height = 30.0f;
+  // With TextSize::Small and Tiny (Frame::text_size): the rows, the gaps between them and the notices, as a share of what they are
+  // else (their padding and their picture; their width goes by the letters: see Menu::notice). The menu's window and its columns
+  // stay. 1 = the same for every text size.
+  float small_rows = 0.9f, tiny_rows = 0.8f;
   float window_alpha = 0.94f;
   ImVec4 window_bg = ImVec4(0.06f, 0.06f, 0.06f, 0.94f);
   ImVec4 title_bg = ImVec4(0.16f, 0.29f, 0.48f, 1.0f);
@@ -578,14 +582,25 @@ struct Theme {
 // Picks the largest of the host's baked fonts that is not larger than theme.text_px * scale (or the smallest).
 ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, const Theme& theme = Theme());
 float layout_scale(ImVec2 display);         // the shorter side / 720, from 1 to 3
-// The player's own text size, for a host that offers one. Normal is the font above. Large and Larger are one and two steps up
-// from the step for large_from_px * scale, on the steps 15, 18, 22, 27, 33, 40, 50, 62, 76, as long as a line still fits in a
-// row; then the largest baked font not over that. They do not hang on what else a host bakes. With 16, 23, 30 and 45 baked as
-// well, Normal is 15 pixels at 720 lines, 16 at 800, 23 at 1080, 30 at 1440 and 45 at 2160.
-enum class TextSize { Normal, Large, Larger };
+// The player's own text size, for a host that offers one. Normal is the font above. Small is 0.825 of its size and Tiny 0.7,
+// and in low windows not under 14 and 12 pixels unless that comes too near to it. Large is one step up from the step for
+// large_from_px * scale, on the steps 15, 18, 22, 27, 33, 40, 50, 62, as long as a line still fits in a row. Of each, the largest
+// baked font not over that (or the smallest). With the sizes add_fonts bakes, in pixels:
+//
+//   window, lines   720   800   900   1080   1440   2160
+//   Tiny             12    12    13     16     20     30
+//   Small            13    14    15     19     25     37
+//   Normal           15    16    18     23     30     45
+//   Large            22    22    27     33     40     62
+//
+// A host gives the size to pick_font and to Frame::text_size.
+enum class TextSize { Tiny, Small, Normal, Large };
 ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, TextSize size, const Theme& theme = Theme());
-// The word a host's settings file has for it: "large" and "larger"; anything else is Normal.
+// The word a host's settings file has for it: "tiny", "small", "large"; anything else is Normal. "larger", which there once was, is
+// Large. The other way round, text_size_word gives one of the four words of today: text_size_word(text_size_of(word)) is what a
+// host should hold and hand to its setting for a word from a file, so that it need not know the words itself.
 TextSize text_size_of(std::string_view word);
+const char* text_size_word(TextSize size);
 // The same from the height alone: right only for a window that is not higher than wide.
 ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme = Theme());
 float layout_scale(float display_height);
@@ -618,7 +633,7 @@ struct Hooks {
 
 // Where notices sit. The first one is nearest the edge; the next ones go below it at the top, above it at the bottom. Each
 // place has a row of its own; in it the notices that stay come first, then the timed ones, three of these at a time. Two
-// on the same edge never lie on each other: one that is so wide that it reaches into the place beside it goes below (or above)
+// on the same edge never lie on or touch each other: one that is so wide that it reaches the place beside it goes below (or above)
 // what is there. In a very low window those at the top and those at the bottom can meet, and too many run off the far edge.
 enum class NoticeAt { TopCentre, TopLeft, TopRight, BottomLeft, BottomRight, BottomCentre };
 
@@ -626,6 +641,7 @@ struct Frame {
   ImVec2 display = ImVec2(1280, 720);   // the window's size in pixels
   ImFont* font = nullptr;               // baked at its own size; null = ImGui's default font
   double time = 0.0;                    // seconds, from any start (for notices)
+  TextSize text_size = TextSize::Normal;   // what `font` was picked for: lower rows go with small text (Theme::small_rows)
 };
 
 class Menu {
@@ -667,6 +683,11 @@ class Menu {
   // box is Theme::notice_width wide. Without one it fits its text, up to that width, and does not get narrower while it is up.
   // Both may hold line breaks. A text that is too long for a line is wrapped, a long word (a path) in the middle of it; a
   // heading is not wrapped but cut off. With both empty there is still a box, as wide as with a heading: drop one to hide it.
+  // That width follows the player's text size (Frame::text_size), in every place alike: it is notice_width for the normal text and
+  // larger or smaller by as much as the letters are, but large text makes no box wider than 0.45 of the window's width (or than it
+  // is for the normal text, in a narrow window where that is more already).
+  // Words that belong together, such as a key's name and what it does, stay on one line with a no-break space between them (U+00A0,
+  // "\xC2\xA0" in UTF-8) in place of the space, as long as they fit on one.
   //
   // Threads: like all of Menu, these calls are only for the thread that calls draw(). Nothing here is locked, so a host that
   // has something to say on another thread keeps it in a queue of its own and makes the call on the drawing thread.
@@ -683,6 +704,9 @@ class Menu {
   // words; for one that stays, the same words again cost nothing, so a host may call this every frame. False: there is no such
   // notice any more (its time was over, or it was dropped) and nothing happened; a host that wants it back sends a new one.
   bool notice_text(int handle, const std::string& title, const std::string& body = std::string());
+  // Is it still there? Only a question: the time of a timed one goes on. True from the call that made it, also while it waits for its
+  // turn, until its time is over or it is dropped. (The log hook hears of both ends.)
+  bool notice_up(int handle) const;
   // It fades out now, a timed one too. A handle that is not there any more: nothing happens. (A new one at the same place
   // stands beside it until it is gone; where only the words change, notice_text is the better call. A timed one keeps its turn
   // among the three of its place until it has faded out.)
@@ -714,7 +738,7 @@ class Menu {
   void cancel_capture();
 
   Model& model() { return model_; }
-  const Theme& theme() const { return theme_; }
+  const Theme& theme() const { return drawn_theme_; }   // the host's, with the row height and the gaps as last drawn
   SaveRule save_rule = SaveRule::OnClose;
   NoticeAt notice_at = NoticeAt::TopCentre;   // may change at any time; notices without a place of their own move there
   std::string footer_text;   // e.g. the version, at the right of the hint line
@@ -800,7 +824,7 @@ class Menu {
   Model& model_;
   Store* store_;
   Hooks hooks_;
-  Theme theme_;
+  Theme theme_, drawn_theme_;
   std::vector<Entry> entries_;
   std::vector<NoticeItem> notices_;
   int last_notice_ = 0;          // the last handle given out

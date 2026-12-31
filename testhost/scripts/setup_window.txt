@@ -91,7 +91,7 @@ expect focus "the list"
 shot path_disabled
 
 # all there is, in the largest text: the page scrolls, the buttons stay
-text-size largest
+text-size large
 setup find files long-path old-saves every-tone status-warn launcher
 frames 3
 expect focus "Play"

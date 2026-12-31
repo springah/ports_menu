@@ -3,6 +3,7 @@
 // one thread, and so is the reader of the devices (below): what the SDK's own do is not tested here.
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <functional>
@@ -99,6 +100,7 @@ struct Game {
       return true;
     };
     host.quit = [](const char*) {};
+    host.text_size = [this] { return text_size; };
     host.input = [this] {   // Frame asks for it under the menu's lock
       if (in_frame) std::exchange(in_frame, nullptr)();
       return nullptr;
@@ -154,6 +156,7 @@ struct Game {
   rex::ui::Window window;
   rex::ui::ImGuiDrawer drawer{&window, 64};
   std::deque<std::function<void()>> ui;
+  std::string text_size = "normal";
   int busy = 0;    // the next so many tries find the renderer drawing
   int tries = 0;
   std::chrono::milliseconds stall{0};   // the next try takes this long
@@ -165,7 +168,7 @@ static void test_calls() {
   Game game;
   // before SetUp there is no menu: nothing, and no crash
   CHECK(game.menu->NoticeIn(NoticeAt::TopCentre, "a", "b") == 0 && game.menu->NoticeKeep(NoticeAt::BottomLeft, "a") == 0);
-  CHECK(!game.menu->NoticeText(1, "a"));
+  CHECK(!game.menu->NoticeText(1, "a") && !game.menu->NoticeUp(1));
   game.menu->NoticeDrop(1);
   game.set_up();
   game.picture();
@@ -183,11 +186,26 @@ static void test_calls() {
   for (int i = 0; i < 30; ++i) game.picture();
   CHECK(!game.drawer.HasDialogs() && !game.hears());
   // a timed one at a place of its own
-  CHECK(game.menu->NoticeIn(NoticeAt::TopCentre, "", "One line", Icon(), 0.5f) != 0);
+  const int line = game.menu->NoticeIn(NoticeAt::TopCentre, "", "One line", Icon(), 0.5f);
+  CHECK(line != 0 && game.menu->NoticeUp(line) && !game.menu->NoticeUp(count));
   for (int i = 0; i < 10; ++i) game.picture();
-  CHECK(Game::box() != nullptr && Game::box()->Pos.y == 12.0f);
-  for (int i = 0; i < 40; ++i) game.picture();
-  CHECK(!game.drawer.HasDialogs());
+  CHECK(Game::box() != nullptr && Game::box()->Pos.y == 12.0f && game.menu->NoticeUp(line));
+  for (int i = 0; i < 40; ++i) game.picture();   // (asked all the while, its time goes on)
+  CHECK(!game.drawer.HasDialogs() && !game.menu->NoticeUp(line));
+  CHECK(Game::logged("notice: One line (its time is over)") == 1);
+}
+
+// The game's word for the text size reaches the menu, which has lower rows for small text; "larger" is an old word for Large.
+static void test_text_size() {
+  Game game;
+  game.set_up();
+  game.menu->NoticeKeep(NoticeAt::BottomLeft, "", "A line");
+  game.picture();   // on the overlay from the next one on
+  for (const auto& [word, row] : {std::pair{"tiny", 24.0f}, {"small", 27.0f}, {"normal", 30.0f}, {"large", 30.0f}, {"larger", 30.0f}, {"", 30.0f}}) {
+    game.text_size = word;
+    game.picture();
+    CHECK(std::fabs(game.menu->menu().theme().row_height - row) < 0.01f);
+  }
 }
 
 // A dialog of somebody else's that comes up while a notice stays hears the window at once, also where the renderer is busy at
@@ -367,6 +385,7 @@ int main() {
   int w = 0, h = 0;
   io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
   test_calls();
+  test_text_size();
   test_others_hear();
   test_asks_again();
   test_others_first();

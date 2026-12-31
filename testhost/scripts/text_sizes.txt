@@ -1,0 +1,64 @@
+# The four text sizes, at the window sizes that matter most: the menu with a list open in it, notices, and the set-up window.
+notice-at top_right place "" "Notices appear at the top."
+wait 5
+size 1280 800
+open
+nav right
+nav down 2
+text-size tiny
+shot deck_tiny
+nav a
+shot deck_tiny_list
+nav b
+text-size small
+shot deck_small
+nav a
+shot deck_small_list
+nav b
+# the rows of the normal text, for a host that wants those; the menu is built again
+rows same
+open
+nav right
+shot deck_small_same_rows
+rows lower
+open
+nav right
+nav rb 3
+expect focus "pane:Achievements/Stand-in award 1"
+text-size tiny
+shot deck_tiny_achievements
+notice "Award unlocked" "Stand-in award 4    20 G" icon
+notice-at bottom line "" "The other player has left the race.\nThe race goes on without them." 10
+shot deck_tiny_notices
+close
+wait 11
+size 1920 1080
+open
+shot w1080_tiny
+text-size small
+shot w1080_small
+size 3440 1440
+shot w1440_small
+text-size tiny
+shot w1440_tiny
+size 3840 2160
+shot w2160_tiny
+text-size small
+shot w2160_small
+close
+size 1280 800
+text-size tiny
+setup find files long-path old-saves every-tone status-warn launcher
+expect focus "Play"
+expect buttons-seen yes
+shot setup_tiny_full
+setup find
+expect buttons-seen yes
+expect page-at whole
+shot setup_tiny
+text-size small
+setup find
+expect buttons-seen yes
+expect page-at whole
+shot setup_small
+setup off

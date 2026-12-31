@@ -126,10 +126,13 @@ HostSetting KeyRampSetting() {
 }
 
 HostSetting MenuTextSizeSetting(Live game) {
+  // "larger", from an older file, is Large here too, also when the game holds it as it was typed. (keep_unlisted would show it as a
+  // fifth choice.) Nothing changed by that, so the line in the file stays until the player picks another size.
+  if (game.now) game.now = [now = std::move(game.now)] { return std::string(text_size_word(text_size_of(now()))); };
   return OfGame(Pick(Base("menu_text_size", "Menu text size",
                           "The size of the text in this menu, the notices and the set-up window.", "Display",
                           "settings_text_size"),
-                     {{"normal", "Normal"}, {"large", "Large"}, {"larger", "Larger"}}, "normal"),
+                     {{"tiny", "Tiny"}, {"small", "Small"}, {"normal", "Normal"}, {"large", "Large"}}, "normal"),
                 std::move(game));
 }
 

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 
@@ -1671,20 +1672,36 @@ static void test_text_sizes() {
     }
     return fonts;
   };
-  const std::vector<ImFont*> now = bake({15, 16, 18, 22, 23, 27, 30, 33, 40, 45, 50, 62, 76}), before = bake({15, 18, 22, 27, 33, 40, 50, 62, 76}),
-                             shorter = bake({15, 18, 22, 27, 33, 40, 50});
+  const std::vector<ImFont*> now = bake({12, 13, 14, 15, 16, 18, 19, 20, 22, 23, 25, 27, 30, 33, 37, 40, 45, 50, 62, 76}),
+                             before = bake({15, 18, 22, 27, 33, 40, 50, 62, 76}), shorter = bake({15, 18, 22, 27, 33, 40, 50});
   const auto px = [](const std::vector<ImFont*>& fonts, float height, TextSize size) {
     const ImFont* f = pick_font(fonts.data(), (int)fonts.size(), ImVec2(height * 2.0f, height), size);
     return f ? (int)f->LegacySize : 0;
   };
-  struct { float height; int normal, normal_before, large, larger; } const table[] = {
-      {720, 15, 15, 22, 27}, {800, 16, 15, 22, 27}, {900, 18, 18, 27, 33}, {1080, 23, 22, 33, 40}, {1440, 30, 27, 40, 50}, {2160, 45, 40, 62, 76}};
+  struct { float height; int tiny, small, normal, normal_before, large; } const table[] = {
+      {720, 12, 13, 15, 15, 22},  {800, 12, 14, 16, 15, 22}, {900, 13, 15, 18, 18, 27},
+      {1080, 16, 19, 23, 22, 33}, {1440, 20, 25, 30, 27, 40}, {2160, 30, 37, 45, 40, 62}};
   for (const auto& t : table) {
+    CHECK(px(now, t.height, TextSize::Tiny) == t.tiny && px(now, t.height, TextSize::Small) == t.small);
     CHECK(px(now, t.height, TextSize::Normal) == t.normal && px(before, t.height, TextSize::Normal) == t.normal_before);
     CHECK(px(now, t.height, TextSize::Large) == t.large && px(before, t.height, TextSize::Large) == t.large);
-    CHECK(px(now, t.height, TextSize::Larger) == t.larger && px(before, t.height, TextSize::Larger) == t.larger);
   }
-  // Large and Larger as they always were, at every height: 18 pixels at 720 lines, then up among the fonts a host baked
+  // Four different sizes in every window. With the fewer fonts of before Small and Tiny may be the same as the next, never larger;
+  // nor are they when a host has made its normal text very small.
+  int mixed = 0;
+  Theme low;
+  low.text_px = 9.0f;
+  const std::vector<ImFont*> lowest = bake({7, 8, 9, 11, 13, 15, 18});
+  for (int height = 200; height <= 4400; ++height) {
+    const float h = float(height);
+    const int tiny = px(now, h, TextSize::Tiny), small = px(now, h, TextSize::Small), normal = px(now, h, TextSize::Normal);
+    mixed += tiny < 12 || small * 10 > normal * 9 || tiny * 10 > normal * 8 || tiny >= small || small >= normal || normal >= px(now, h, TextSize::Large);
+    mixed += px(before, h, TextSize::Tiny) > px(before, h, TextSize::Small) || px(before, h, TextSize::Small) > px(before, h, TextSize::Normal);
+    const auto low_px = [&](TextSize size) { return pick_font(lowest.data(), (int)lowest.size(), ImVec2(h * 2.0f, h), size, low)->LegacySize; };
+    mixed += low_px(TextSize::Tiny) > low_px(TextSize::Small) || low_px(TextSize::Small) > low_px(TextSize::Normal);
+  }
+  CHECK(mixed == 0);
+  // Large as it always was, at every height: 18 pixels at 720 lines, then up among the fonts a host baked
   const auto old_rule = [](const std::vector<ImFont*>& fonts, float height, int up) {
     const float scale = layout_scale(height);
     size_t at = 0;
@@ -1697,18 +1714,88 @@ static void test_text_sizes() {
     const float h = float(height);
     for (const auto* fonts : {&now, &before, &shorter}) {
       const auto& old = fonts == &shorter ? shorter : before;
-      const int normal = px(*fonts, h, TextSize::Normal), large = px(*fonts, h, TextSize::Large), larger = px(*fonts, h, TextSize::Larger);
-      wrong += large != old_rule(old, h, 1) || larger != old_rule(old, h, 2);
+      const int normal = px(*fonts, h, TextSize::Normal), large = px(*fonts, h, TextSize::Large);
+      wrong += large != old_rule(old, h, 1);
       wrong += normal < 15 || normal > old_rule(old, h, 0) || float(normal) > 15.0f * layout_scale(h) + 0.5f;
     }
   }
   CHECK(wrong == 0);
+  // The normal text as it was before there were sizes for Small and Tiny, in every window: those are never taken for it.
+  const std::vector<ImFont*> without = bake({15, 16, 18, 22, 23, 27, 30, 33, 40, 45, 50, 62, 76});
+  int moved = 0;
+  for (int height = 200; height <= 4400; ++height) {
+    const float h = float(height), want = 15.0f * layout_scale(h) + 0.5f;
+    int was = 15;
+    for (const ImFont* f : without)
+      if (f->LegacySize <= want) was = (int)f->LegacySize;
+    moved += px(now, h, TextSize::Normal) != was || px(without, h, TextSize::Normal) != was;
+    moved += pick_font(now.data(), (int)now.size(), h)->LegacySize != float(was);
+  }
+  CHECK(moved == 0);
+  // (a host's own fonts: still the largest that fits)
+  const std::vector<ImFont*> others = bake({14, 20, 28});
+  CHECK(px(others, 960, TextSize::Normal) == 20 && px(others, 720, TextSize::Normal) == 14 && px(others, 720, TextSize::Tiny) == 14);
   // a window on end goes by its shorter side; a host with one font, or none
   const std::vector<ImFont*> one = bake({20});
   CHECK(pick_font(now.data(), (int)now.size(), ImVec2(1080, 1920), TextSize::Large)->LegacySize == 33.0f);
-  for (const TextSize size : {TextSize::Normal, TextSize::Large, TextSize::Larger}) {
+  CHECK(pick_font(now.data(), (int)now.size(), ImVec2(1080, 1920), TextSize::Tiny)->LegacySize == 16.0f);
+  for (const TextSize size : {TextSize::Tiny, TextSize::Small, TextSize::Normal, TextSize::Large}) {
     CHECK(pick_font(one.data(), 1, ImVec2(1280, 720), size) == one[0]);
     CHECK(pick_font(nullptr, 0, ImVec2(1280, 720), size) == nullptr);
+  }
+}
+
+static ImRect notice_box(int slot);
+static bool about(float a, float b);
+
+// With small text the rows get lower and the notices smaller; the window, its left list and the notice's place stay. Normal and Large
+// have the rows of a host that says nothing, and with 1 in the theme so have all.
+static void test_rows_of_small_text() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  struct Seen { ImVec2 window, list, notice; float row, gap, notice_y; };
+  const auto look = [&](const Theme& theme, std::optional<TextSize> size, ImVec2 display) {
+    Menu menu(m, nullptr, Hooks(), theme);
+    menu.add_category("One", [] { return std::vector<Row>{Row::setting("t"), Row::setting("c")}; });
+    menu.notice_keep(NoticeAt::BottomLeft, "H", "H");
+    menu.open();
+    ImGuiIO& io = ImGui::GetIO();
+    for (int i = 0; i < 2; ++i) {
+      io.DisplaySize = display;
+      io.DeltaTime = 1.0f / 60.0f;
+      Frame f;
+      f.display = display;
+      f.time = i;
+      if (size) f.text_size = *size;
+      ImGui::NewFrame();
+      menu.draw(f);
+      ImGui::Render();
+    }
+    const ImGuiWindow *const whole = ImGui::FindWindowByName("Settings###ports_menu"), *const list = drawn_window("##entries");
+    CHECK(whole && list);
+    const ImRect box = notice_box(0);
+    return Seen{whole ? whole->Size : ImVec2(), list ? list->Size : ImVec2(), box.GetSize(), menu.theme().row_height,
+                menu.theme().item_spacing.y, display.y - box.Max.y};
+  };
+  const auto same = [](const Seen& a, const Seen& b) {
+    return a.window.x == b.window.x && a.window.y == b.window.y && a.list.x == b.list.x && a.list.y == b.list.y && a.notice.y == b.notice.y &&
+           a.row == b.row && a.gap == b.gap && a.notice_y == b.notice_y;
+  };
+  Theme flat;
+  flat.small_rows = flat.tiny_rows = 1.0f;
+  for (const ImVec2 display : {ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(3440, 1440), ImVec2(3840, 2160)}) {
+    const Seen plain = look(Theme(), std::nullopt, display);
+    CHECK(plain.row == 30.0f && plain.gap == 6.0f);
+    CHECK(same(look(Theme(), TextSize::Normal, display), plain) && same(look(Theme(), TextSize::Large, display), plain));
+    CHECK(same(look(flat, TextSize::Small, display), plain) && same(look(flat, TextSize::Tiny, display), plain));
+    const Seen small = look(Theme(), TextSize::Small, display), tiny = look(Theme(), TextSize::Tiny, display);
+    CHECK(about(small.row, 27.0f) && about(small.gap, 5.4f) && about(tiny.row, 24.0f) && about(tiny.gap, 4.8f));
+    for (const Seen* s : {&small, &tiny}) {
+      CHECK(s->window.x == plain.window.x && s->window.y == plain.window.y && s->list.x == plain.list.x);
+      CHECK(std::fabs(s->notice_y - plain.notice_y) <= 1.0f);
+    }
+    CHECK(small.notice.y < plain.notice.y && tiny.notice.y < small.notice.y);   // (its width: tests/font_tests.cpp)
+    CHECK(small.notice.x <= plain.notice.x && look(Theme(), TextSize::Normal, display).notice.x == plain.notice.x);
   }
 }
 
@@ -2143,6 +2230,62 @@ static void test_notice_text_again() {
   CHECK(about(notice_alpha(0, menu), 0.5f));
   draw_frame(menu, 21.5);
   CHECK(!menu.wants_draw());
+}
+
+// Whether one is still there, asked without a change to its time; and the log hears once that a timed one is over.
+static void test_notice_up() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Hooks h;
+  std::vector<std::string> log;
+  Menu* self = nullptr;
+  h.log = [&](const std::string& line) {
+    log.push_back(line);
+    if (line == "notice: two lines (its time is over)")   // a host may send others from here
+      for (int i = 0; i < 20; ++i) self->notice_keep(NoticeAt::TopLeft, "", "from the log");
+  };
+  Menu menu(m, nullptr, h);
+  self = &menu;
+  const auto said = [&](const char* what) { return std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; }); };
+  const int timed = menu.notice_in(NoticeAt::BottomCentre, "", "one", Icon(), 2.0f), stays = menu.notice_keep(NoticeAt::BottomLeft, "", "stays");
+  CHECK(menu.notice_up(timed) && menu.notice_up(stays) && !menu.notice_up(0) && !menu.notice_up(-1) && !menu.notice_up(12345));
+  draw_frame(menu, 10.0);
+  for (double time = 10.1; time < 11.95; time += 0.1) {
+    draw_frame(menu, time);
+    CHECK(menu.notice_up(timed));
+  }
+  CHECK(said("time is over") == 0);
+  draw_frame(menu, 12.0);   // at its time, however often it was asked
+  CHECK(!menu.notice_up(timed) && menu.notice_up(stays) && log.back() == "notice: one (its time is over)");
+  draw_frame(menu, 13.0);
+  CHECK(said("time is over") == 1);
+  // other words many times over: one line at the end, with the last of them
+  const int words = menu.notice_in(NoticeAt::BottomCentre, "", "0", Icon(), 1.0f);
+  const size_t before = log.size();
+  for (int i = 0; i < 50; ++i) {
+    menu.notice_text(words, "", i < 49 ? std::to_string(i) : "two\nlines");
+    draw_frame(menu, 20.0 + 0.1 * i);
+  }
+  CHECK(menu.notice_up(words) && log.size() == before);
+  draw_frame(menu, 26.0);
+  CHECK(!menu.notice_up(words) && log[before] == "notice: two lines (its time is over)" && said("time is over") == 2);
+  // dropped: gone from the call on, and the log has its own line for that
+  menu.notice_drop(stays);
+  CHECK(!menu.notice_up(stays));
+  const int dropped = menu.notice("Heading", "text");
+  draw_frame(menu, 27.0);
+  menu.notice_drop(dropped);
+  for (const double time : {27.1, 28.0, 40.0}) draw_frame(menu, time);
+  CHECK(!menu.notice_up(dropped) && said("time is over") == 2 && said("Heading (taken down)") == 1);
+  // one that waits for its turn is there
+  int waiting = 0;
+  for (int i = 0; i < 4; ++i) waiting = menu.notice_in(NoticeAt::TopRight, "", "in turn", Icon(), 1.0f);
+  draw_frame(menu, 50.0);
+  draw_frame(menu, 51.5);
+  CHECK(menu.notice_up(waiting) && said("in turn (its time is over)") == 3);
+  draw_frame(menu, 51.6);   // its turn
+  draw_frame(menu, 52.7);
+  CHECK(!menu.notice_up(waiting) && said("in turn (its time is over)") == 4);
 }
 
 // Other words before every picture, from the first one on: it comes up all the same, and goes at its time after the last ones.
@@ -3640,6 +3783,7 @@ int main() {
   test_notice_stays();
   test_notice_own_places();
   test_notice_text_again();
+  test_notice_up();
   test_notice_text_every_picture();
   test_notice_old_calls();
   test_notice_clock_goes_back();
@@ -3654,6 +3798,7 @@ int main() {
   test_mouse_way_back();
   test_layout_scale();
   test_text_sizes();
+  test_rows_of_small_text();
   test_waits();
   test_settle();
   test_page_left();

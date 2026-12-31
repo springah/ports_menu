@@ -126,7 +126,7 @@ static const Declared kDeclared[] = {
      "How fast the steering follows the stick."},
     {"key_ramp", "[] mnk_stick_ramp_ms = 120", "0 to 1000 by 10 ms", "now", "Key steering ramp",
      "How long a held steering key takes to reach full lock."},
-    {"menu_text_size", "[Display] settings_text_size = normal", "normal: Normal | large: Large | larger: Larger", "now",
+    {"menu_text_size", "[Display] settings_text_size = normal", "tiny: Tiny | small: Small | normal: Normal | large: Large", "now",
      "Menu text size", "The size of the text in this menu, the notices and the set-up window."},
     {"key_hints", "[Display] startup_hint = true", "toggle", "next start", "Key hints at start",
      "Shows the useful keys for ten seconds when the game starts."},
@@ -294,7 +294,7 @@ static void test_old_file() {
       {"fullscreen", "On"}, {"window_size", "1366x768"}, {"monitor", "7"}, {"vsync", "Off"},
       {"frame_rate", "144 pictures a second"}, {"internal_resolution", "6x"}, {"antialiasing", "4x (as on the console)"},
       {"texture_filtering", "12x"}, {"mute", "On"}, {"stick_speed", "Fastest"}, {"key_ramp", "130 ms"},
-      {"menu_text_size", "Larger"}, {"key_hints", "Off"}, {"log_level", "Info"}, {"stick_log", "On"}};
+      {"menu_text_size", "Large"}, {"key_hints", "Off"}, {"log_level", "Info"}, {"stick_log", "On"}};
   CHECK(std::size(shown) == std::size(kDeclared));
   for (const auto& [id, text] : shown) check_same(std::string(id) + ", shown", g.model.shown(id), text);
   // opened and closed: nothing is applied, nothing is written
@@ -317,7 +317,7 @@ static void test_old_file() {
       {"mute", "false", "audio_mute = Yes", "audio_mute = false"},
       {"stick_speed", "slower", "stick_speed = Fastest", "stick_speed = slower"},
       {"key_ramp", "200", "mnk_stick_ramp_ms = 125", "mnk_stick_ramp_ms = 200"},
-      {"menu_text_size", "large", "settings_text_size = Larger", "settings_text_size = large"},
+      {"menu_text_size", "tiny", "settings_text_size = Larger", "settings_text_size = tiny"},
       {"key_hints", "true", "startup_hint = no", "startup_hint = true"},
       {"log_level", "trace", "log_level = INFO", "log_level = trace"},
       {"stick_log", "false", "stick_log = 1", "stick_log = false"}};
@@ -331,6 +331,35 @@ static void test_old_file() {
   CHECK(g.model.set("window_size", "1366x768") && g.model.set("frame_rate", "144") && g.save());
   now = in_place_of(in_place_of(now, "2560x1440", "1366x768"), "refresh_rate = display", "refresh_rate = 144");
   check_same("typed ones again", Game::file(), now);
+}
+
+// The text size had "larger" once. A file with it is shown as Large and stays as it is, until the player picks another size.
+static void test_text_size_words() {
+  const std::string old = "[Display]\r\nsettings_text_size = larger  # mine\r\n";
+  Held held;
+  fresh_sdk();
+  read_file(old, held);
+  CHECK(held.text == "larger");   // the game holds it as it was typed
+  Game g(old, every_row(held));
+  check_same("larger, shown", g.model.shown("menu_text_size"), "Large");
+  CHECK(!g.model.set("menu_text_size", "large"));   // it is that already
+  CHECK(!g.model.step("menu_text_size", 1));        // and the last one of the list
+  CHECK(g.save() && g.writes == 0 && Game::file() == old && held.applied.empty());
+  CHECK(g.model.step("menu_text_size", -1) && g.model.undo() == 1);   // tried and taken back
+  CHECK(g.save() && g.writes == 0 && Game::file() == old);
+  CHECK(g.model.step("menu_text_size", -1) && g.model.step("menu_text_size", -1) && g.save());
+  check_same("small picked", Game::file(), "[Display]\r\nsettings_text_size = small  # mine\r\n");
+  CHECK(g.model.step("menu_text_size", -1) && !g.model.step("menu_text_size", -1) && g.model.get("menu_text_size") == "tiny");
+
+  for (const auto& [word, shown] : {std::pair{"tiny", "Tiny"}, {"small", "Small"}, {"normal", "Normal"}, {"large", "Large"}, {"huge", "Normal"}}) {
+    const std::string text = std::string("[Display]\r\nsettings_text_size = ") + word + "\r\n";
+    Held one;
+    fresh_sdk();
+    read_file(text, one);
+    Game game(text, every_row(one));
+    check_same(word, game.model.shown("menu_text_size"), shown);
+    CHECK(game.save() && game.writes == 0 && Game::file() == text);
+  }
 }
 
 // A file that has none of the keys: each goes where a game looks for it.
@@ -570,6 +599,7 @@ static void test_now_rows() {
 int main() {
   test_declared();
   test_old_file();
+  test_text_size_words();
   test_keys_that_are_missing();
   test_apply();
   test_monitors();

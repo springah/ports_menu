@@ -40,26 +40,58 @@ static ImFont* font_up_to(ImFont* const* fonts, int count, float want) {
 }
 
 ImFont* pick_font(ImFont* const* fonts, int count, float display_height, const Theme& theme) {
-  return font_up_to(fonts, count, theme.text_px * layout_scale(display_height));
+  const float want = theme.text_px * layout_scale(display_height);
+  // The library's own size for it, where that is baked; the ones between, which are there for Small and Tiny, would else make the
+  // normal text larger in some windows. Fonts of another host's own: the largest that fits.
+  float own = 0.0f;
+  for (const float size : detail::kNormalSizes)
+    if (size <= want + 0.5f) own = size;
+  for (int i = 0; i < count; ++i)
+    if (fonts[i] && fonts[i]->LegacySize == own) return fonts[i];
+  return font_up_to(fonts, count, want);
 }
 
 ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, TextSize size, const Theme& theme) {
   if (size == TextSize::Normal) return pick_font(fonts, count, display, theme);
+  if (size == TextSize::Small || size == TextSize::Tiny) {
+    // from the size the normal text really has, so that the three are as far apart in every window
+    ImFont* const normal = pick_font(fonts, count, display, theme);
+    if (!normal) return nullptr;
+    const float px = normal->LegacySize;
+    return font_up_to(fonts, count, size == TextSize::Small ? std::max(px * detail::kSmallPart, std::min(detail::kSmallLeast, px - 2.0f))
+                                                            : std::max(px * detail::kTinyPart, std::min(detail::kTinyLeast, px - 3.0f)));
+  }
   using detail::kSteps;
   constexpr int kCount = (int)std::size(kSteps);
   const float scale = layout_scale(display), limit = theme.row_height * scale * 0.92f;
   int at = 0;
   while (at + 1 < kCount && kSteps[at + 1] <= theme.large_from_px * scale + 0.5f) ++at;
-  for (int up = size == TextSize::Larger ? 2 : 1; up > 0 && at + 1 < kCount && kSteps[at + 1] <= limit; --up) ++at;
+  if (at + 1 < kCount && kSteps[at + 1] <= limit) ++at;
   return font_up_to(fonts, count, kSteps[at]);
 }
 
 TextSize text_size_of(std::string_view word) {
-  return word == "larger" ? TextSize::Larger : word == "large" ? TextSize::Large : TextSize::Normal;
+  if (word == "tiny") return TextSize::Tiny;
+  if (word == "small") return TextSize::Small;
+  if (word == "large" || word == "larger") return TextSize::Large;
+  return TextSize::Normal;
+}
+
+const char* text_size_word(TextSize size) {
+  switch (size) {
+    case TextSize::Tiny: return "tiny";
+    case TextSize::Small: return "small";
+    case TextSize::Large: return "large";
+    default: return "normal";
+  }
+}
+
+static float rows_part(const Theme& theme, TextSize size) {
+  return size == TextSize::Tiny ? theme.tiny_rows : size == TextSize::Small ? theme.small_rows : 1.0f;
 }
 
 Menu::Menu(Model& model, Store* store, Hooks hooks, Theme theme)
-    : model_(model), store_(store), hooks_(std::move(hooks)), theme_(theme) {}
+    : model_(model), store_(store), hooks_(std::move(hooks)), theme_(theme), drawn_theme_(theme) {}
 
 Menu::~Menu() {
   if (capture_ && capture_armed_ && capture_->cancel) capture_->cancel();
@@ -286,6 +318,10 @@ Menu::NoticeItem* Menu::find_notice(int handle) {
   for (auto& n : notices_)
     if (n.handle == handle && !n.dropped) return &n;
   return nullptr;
+}
+
+bool Menu::notice_up(int handle) const {
+  return std::any_of(notices_.begin(), notices_.end(), [handle](const NoticeItem& n) { return n.handle == handle && !n.dropped; });
 }
 
 bool Menu::notice_text(int handle, const std::string& title, const std::string& body) {
@@ -808,6 +844,9 @@ bool Menu::update_input(const RawInput& in, float dt) {
 void Menu::draw(const Frame& f) {
   now_ = f.time;
   scale_ = layout_scale(f.display);
+  const float part = rows_part(theme_, f.text_size);
+  drawn_theme_.row_height = theme_.row_height * part;
+  drawn_theme_.item_spacing.y = theme_.item_spacing.y * part;
   if (!status_.empty() && now_ >= status_until_) status_.clear();
   const bool pushed = f.font != nullptr;
   if (pushed) ImGui::PushFont(f.font, f.font->LegacySize);
@@ -821,7 +860,7 @@ void Menu::draw(const Frame& f) {
 }
 
 void Menu::draw_menu(const Frame& f) {
-  const Theme& t = theme_;
+  const Theme& t = drawn_theme_;
   const float s = scale_;
   detail::push_menu_style(t, s);
 
@@ -995,7 +1034,8 @@ void Menu::draw_menu(const Frame& f) {
 void Menu::draw_notices(const Frame& f) {
   if (notices_.empty()) return;
   const Theme& t = theme_;
-  const float s = scale_;
+  const float s = scale_ * rows_part(t, f.text_size);   // the padding, the gaps and the picture: as the menu's rows
+  constexpr float kWidest = 0.45f;   // of the window's width, for a box that large text makes wider
   constexpr int kMaxShown = 3, kPlaces = (int)NoticeAt::BottomCentre + 1;   // the timed ones up at a time, in each place
   constexpr float kFadeIn = 0.25f, kFadeOut = 0.4f;
   const auto place = [this](const NoticeItem& n) { return n.placed ? n.at : notice_at; };
@@ -1039,9 +1079,19 @@ void Menu::draw_notices(const Frame& f) {
   const auto is_over = [&](const NoticeItem& n) {
     return n.slot >= 0 && (n.leaving ? now_ - n.t0 >= kFadeOut : !n.stays && now_ - n.t0 >= n.seconds);
   };
+  std::vector<std::string> over;   // for the log: those whose time it was, not those that were dropped
+  if (hooks_.log)
+    for (const auto& n : notices_)
+      if (!n.leaving && is_over(n)) over.push_back("notice: " + notice_name(n.title, n.body) + " (its time is over)");
   notices_.erase(std::remove_if(notices_.begin(), notices_.end(), is_over), notices_.end());
 
-  const float edge = 12.0f * s, full = std::floor(std::max(std::min(t.notice_width * s, f.display.x - 2.0f * edge), 1.0f));
+  // The width goes with the text (the header says how): what it is for the normal text, times how much larger or smaller this one is.
+  const float edge = 12.0f * scale_, normal = std::min(t.notice_width * scale_, f.display.x - 2.0f * edge);
+  const float as_text = ImGui::GetFontSize() / std::max(t.text_px * scale_, 1.0f);
+  const float wide = f.text_size == TextSize::Normal  ? normal
+                     : f.text_size == TextSize::Large ? std::clamp(normal * as_text, normal, std::max(normal, kWidest * f.display.x))
+                                                      : normal * std::clamp(as_text, 0.5f, 1.0f);
+  const float full = std::floor(std::max(wide, 1.0f));
   const ImVec2 pad(t.window_padding.x * s, t.window_padding.y * s * 0.8f);
   const ImVec2 gap(std::floor(8.0f * s), std::floor(4.0f * s));   // between the picture and the text, the heading and the text
   struct Taken { bool bottom; float x0, x1, y0, y1; };   // y: from the edge on, with the gap to the next one
@@ -1080,7 +1130,8 @@ void Menu::draw_notices(const Frame& f) {
     Taken here{bottom, x - n.widest * align, x + n.widest * (1.0f - align), edge, edge + height + 8.0f * s};
     for (size_t i = 0; i < taken.size();) {
       const Taken& o = taken[i++];
-      if (o.bottom != bottom || o.x1 <= here.x0 || o.x0 >= here.x1 || o.y1 <= here.y0 || o.y0 >= here.y1) continue;
+      const float apart = 8.0f * s;   // side by side only with as much between them as there is between two in a row
+      if (o.bottom != bottom || o.x1 + apart <= here.x0 || o.x0 >= here.x1 + apart || o.y1 <= here.y0 || o.y0 >= here.y1) continue;
       here.y1 += o.y1 - here.y0;
       here.y0 = o.y1;
       i = 0;   // it may reach one now that it was clear of
@@ -1123,7 +1174,9 @@ void Menu::draw_notices(const Frame& f) {
       if (n.slot >= 0 && n.stays == stays) box(n);
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar(5);
-  for (const auto& n : first_shown) hooks_.notice_shown(n.first, n.second);   // last: the host may send another one
+  // last: the host may send another one from either
+  for (const std::string& line : over) log(line);
+  for (const auto& n : first_shown) hooks_.notice_shown(n.first, n.second);
 }
 
 }  // namespace pmenu

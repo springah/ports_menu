@@ -386,6 +386,11 @@ bool OverlayMenu::NoticeText(int handle, const std::string& title, const std::st
   return set_up_ && menu_->notice_text(handle, title, body);
 }
 
+bool OverlayMenu::NoticeUp(int handle) const {
+  std::lock_guard<std::recursive_mutex> lock(mutex_);
+  return set_up_ && menu_->notice_up(handle);
+}
+
 void OverlayMenu::NoticeDrop(int handle) {
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   if (set_up_) menu_->notice_drop(handle);
@@ -454,6 +459,7 @@ void OverlayMenu::Draw(float width, float height, double time) {
   frame.display = ImVec2(width, height);
   frame.font = PickFont(frame.display);
   frame.time = time;
+  if (host_.text_size) frame.text_size = text_size_of(host_.text_size());
   menu_->draw(frame);
   others_drawn_ = !menu_->is_open() && OthersInPicture();
 }

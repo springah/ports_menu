@@ -98,7 +98,7 @@ notice "Only one line" "" icon
 notice "No picture" "The text starts at the top."
 shot notice_text_level
 wait 6
-text-size largest
+text-size large
 notice "Award unlocked" "Stand-in award 4    20 G" icon
 notice "Only one line" "" icon
 notice "A long one" "A made-up text that needs more than one line of its own, so that all of it is higher than the picture is." icon
