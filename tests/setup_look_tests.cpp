@@ -537,6 +537,278 @@ static void test_small_things() {
   CHECK(!places[0].empty() && places[0] != places[1]);
 }
 
+// Hosts that forget the cursor. A page of a few items, a foot with "One", "Two" and "Three"; each test changes what it needs.
+struct Forgetful {
+  const char* title;
+  bool pending = true, clears = false;      // clears: take_focus for one picture only, as if setup_focus had been called
+  int page = 0;
+  bool path = false, list = false, combo = false, first = true, first_enabled = true, buttons = true, long_text = false;
+  bool in_page = false, asks = false;       // asks: setup_focus before "Two"
+  char typed[64] = "";
+  std::string pressed;
+  ImGuiID one = 0, two = 0, three = 0, at_path = 0, at_combo = 0, at_page = 0;
+  ImVec2 at_two = ImVec2(0, 0);
+  ImVec2 display = kDisplays[0];
+
+  void draw() {
+    SetupLook look = look_for(display, TextSize::Normal, page);
+    look.take_focus = pending;
+    if (clears) pending = false;
+    SetupWindow window(title, look);
+    if (in_page) {
+      setup_button("In the page");
+      at_page = ImGui::GetItemID();
+    }
+    if (path) {
+      setup_input("##path", typed, sizeof typed);
+      at_path = ImGui::GetItemID();
+    }
+    if (combo) {
+      if (ImGui::BeginCombo("##combo", "a")) {
+        for (const char* word : {"a", "b", "c"})
+          if (ImGui::Selectable(word)) pressed += word;
+        ImGui::EndCombo();
+      }
+      at_combo = ImGui::GetItemID();
+    }
+    if (list) {
+      if (ImGui::BeginChild("##list", ImVec2(0, 100), ImGuiChildFlags_Borders)) ImGui::Text("in it");
+      ImGui::EndChild();
+    }
+    if (long_text)
+      for (int i = 0; i < 80; ++i) setup_text("A line.");
+    setup_foot();
+    if (!buttons) return;
+    const auto button = [&](const char* label, ImGuiID& id) {
+      if (setup_button(label)) pressed += label;
+      id = ImGui::GetItemID();
+      ImGui::SameLine();
+    };
+    ImGui::BeginDisabled(!first_enabled);
+    if (first) button("One", one);
+    ImGui::EndDisabled();
+    if (asks) setup_focus(pending);
+    button("Two", two);
+    at_two = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()).GetCenter();
+    button("Three", three);
+  }
+  void frames(int n) {
+    for (int i = 0; i < n; ++i) frame(display, [&] { draw(); });
+  }
+  void key(ImGuiKey k, int held = 2) {
+    ImGui::GetIO().AddKeyEvent(k, true);
+    frames(held);
+    ImGui::GetIO().AddKeyEvent(k, false);
+    frames(2);
+  }
+  // Where the cursor is, if it shows.
+  ImGuiID cursor() const {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    return g.NavCursorVisible ? g.NavId : 0;
+  }
+  float scrolled() const {
+    const ImGuiWindow* const w = child_of(title, "page");
+    return w ? w->Scroll.y : -1.0f;
+  }
+};
+
+// Nobody says where the cursor goes: every button is reached with keys and pad, whichever way the host asks for the focus.
+static void test_forgotten_cursor() {
+  int n = 0;
+  const char* const titles[] = {"Forgot 0", "Forgot 1", "Forgot 2"};
+  for (const std::pair<bool, bool>& ask : {std::pair{true, false}, std::pair{true, true}, std::pair{false, false}}) {   // always, once, never
+    Forgetful host{titles[n++]};
+    host.pending = ask.first;
+    host.clears = ask.second;
+    host.in_page = host.list = true;   // the foot is first, not the page
+    host.frames(4);
+    CHECK(host.cursor() == host.one);
+    host.key(ImGuiKey_RightArrow);
+    CHECK(host.cursor() == host.two);
+    host.key(ImGuiKey_Enter);
+    CHECK(host.pressed == "Two");
+    host.key(ImGuiKey_GamepadDpadRight);
+    host.key(ImGuiKey_GamepadFaceDown);
+    CHECK(host.pressed == "TwoThree");
+    host.frames(30);
+    CHECK(host.cursor() == host.three);   // once: it stays where the player put it
+    // the next page, forgotten as well
+    host.page = 1;
+    if (ask.first) host.pending = true;
+    host.frames(4);
+    CHECK(host.cursor() == host.one);
+    // Escape is ImGui's and takes the cursor away; the library does not bring it back, the arrows do
+    host.key(ImGuiKey_Escape);
+    host.frames(10);
+    CHECK(ImGui::GetCurrentContext()->NavId == 0);
+    host.key(ImGuiKey_RightArrow);
+    host.pressed.clear();
+    host.key(ImGuiKey_Enter);
+    CHECK(host.cursor() != 0);
+  }
+}
+
+static void test_forgotten_cursor_first_item() {
+  Forgetful host{"First item"};   // nothing in the foot yet, then a disabled button first in it
+  host.buttons = false;
+  host.path = true;
+  host.frames(4);
+  CHECK(host.cursor() == host.at_path && ImGui::GetCurrentContext()->ActiveId == 0);   // there, and not typing by itself
+  Forgetful other{"Disabled first"};
+  other.first_enabled = false;
+  other.frames(4);
+  CHECK(other.cursor() == other.two);
+  Forgetful late{"Late buttons"};   // as while something is asked for: no item at all
+  late.buttons = false;
+  late.frames(10);
+  CHECK(late.cursor() == 0);
+  late.buttons = true;
+  late.frames(4);
+  CHECK(late.cursor() == late.one);
+}
+
+// setup_focus wins, from the first picture on and also when it comes later; the net is not seen in between.
+static void test_hosts_own_focus_wins() {
+  for (const int later : {0, 1, 2, 5}) {
+    Forgetful host{later == 0 ? "Wins 0" : later == 1 ? "Wins 1" : later == 2 ? "Wins 2" : "Wins 5"};
+    host.in_page = true;
+    host.frames(later);
+    host.asks = true;
+    bool first_had_it = false;
+    for (int i = 0; i < 6; ++i) {
+      host.frames(1);
+      first_had_it = first_had_it || (i > 0 && host.cursor() == host.one);
+    }
+    CHECK(!first_had_it && !host.pending && host.cursor() == host.two);
+  }
+}
+
+static void test_cursor_does_not_jump() {
+  ImGuiIO& io = ImGui::GetIO();
+  const ImGuiContext& g = *ImGui::GetCurrentContext();
+  {   // typing, while the host goes on asking for the focus
+    Forgetful host{"Typing"};
+    host.path = true;
+    host.frames(4);
+    host.key(ImGuiKey_UpArrow);
+    CHECK(host.cursor() == host.at_path);
+    host.key(ImGuiKey_Enter);
+    CHECK(g.ActiveId == host.at_path);
+    for (const char* c = "some path"; *c; ++c) {
+      io.AddInputCharacter((unsigned)*c);
+      host.frames(3);
+    }
+    host.first = false;   // something else on the page changes meanwhile
+    host.frames(5);
+    CHECK(g.ActiveId == host.at_path && g.NavId == host.at_path);
+    CHECK(std::strcmp(host.typed, "some path") == 0);
+    host.key(ImGuiKey_Escape);
+  }
+  {   // the stick scrolls the page, and so do up and down where the page has nothing for the cursor
+    Forgetful host{"Scrolling"};
+    host.long_text = true;
+    host.frames(4);
+    CHECK(host.scrolled() == 0.0f && host.cursor() == host.one);
+    for (const ImGuiKey key : {ImGuiKey_GamepadLStickDown, ImGuiKey_DownArrow}) {
+      const float from = host.scrolled();
+      io.AddKeyAnalogEvent(key, true, 1.0f);
+      host.frames(10);
+      io.AddKeyAnalogEvent(key, false, 0.0f);
+      host.frames(3);
+      const float to = host.scrolled();
+      CHECK(to > from && host.cursor() == host.one);
+      host.frames(10);
+      CHECK(host.scrolled() == to);
+    }
+  }
+  {   // the button under the cursor is disabled: the cursor stays; it goes: the first one that can be pressed, and the page stays
+    Forgetful host{"Goes away"};
+    host.long_text = true;
+    host.frames(4);
+    host.first_enabled = false;
+    host.frames(10);
+    CHECK(host.cursor() == host.one);
+    host.key(ImGuiKey_RightArrow);
+    CHECK(host.cursor() == host.two);
+    host.key(ImGuiKey_LeftArrow);
+    host.first_enabled = true;
+    host.frames(2);
+    host.key(ImGuiKey_LeftArrow);
+    CHECK(host.cursor() == host.one);
+    host.first = false;
+    host.frames(5);
+    CHECK(host.cursor() == host.two && host.scrolled() == 0.0f);
+    host.key(ImGuiKey_RightArrow);
+    host.first = true;
+    host.frames(10);
+    CHECK(host.cursor() == host.three);   // and only once
+  }
+  {   // minimised: nothing is drawn, and nothing moves
+    Forgetful host{"Minimised"};
+    host.frames(4);
+    host.key(ImGuiKey_RightArrow);
+    host.display = ImVec2(0, 0);
+    host.frames(5);
+    host.display = kDisplays[0];
+    host.frames(5);
+    CHECK(host.cursor() == host.two);
+  }
+}
+
+static void test_popup_keeps_its_focus() {
+  const ImGuiContext& g = *ImGui::GetCurrentContext();
+  Forgetful host{"Pop-up"};
+  host.combo = true;
+  host.frames(4);
+  host.key(ImGuiKey_UpArrow);
+  CHECK(host.cursor() == host.at_combo);
+  host.key(ImGuiKey_Enter);
+  host.frames(10);
+  CHECK(g.OpenPopupStack.Size == 1 && g.NavWindow && (g.NavWindow->Flags & ImGuiWindowFlags_Popup));
+  host.key(ImGuiKey_DownArrow);
+  host.key(ImGuiKey_Enter);
+  CHECK(host.pressed == "b" || host.pressed == "a");
+  host.frames(3);
+  CHECK(g.OpenPopupStack.Size == 0 && host.cursor() == host.at_combo);
+}
+
+// A click counts, whether or not anything has the cursor yet, and the cursor does not come between press and release.
+static void test_mouse_without_cursor() {
+  ImGuiIO& io = ImGui::GetIO();
+  for (const int before : {1, 2, 3, 10}) {
+    Forgetful host{before == 1 ? "Mouse 1" : before == 2 ? "Mouse 2" : before == 3 ? "Mouse 3" : "Mouse 10"};
+    host.frames(1);
+    io.AddMousePosEvent(host.at_two.x, host.at_two.y);
+    host.frames(before);
+    io.AddMouseButtonEvent(0, true);
+    host.frames(3);
+    io.AddMouseButtonEvent(0, false);
+    host.frames(3);
+    CHECK(host.pressed == "Two");
+    CHECK(ImGui::GetCurrentContext()->NavId == host.two);
+    io.AddMousePosEvent(-1.0f, -1.0f);
+    host.frames(2);
+  }
+}
+
+// The net is for the window that has the focus: it takes none from another.
+static void test_another_window_keeps_the_focus() {
+  const ImGuiContext& g = *ImGui::GetCurrentContext();
+  Forgetful host{"Behind"};
+  host.pending = false;
+  const auto draw = [&](bool to_front) {
+    host.draw();
+    if (to_front) ImGui::SetNextWindowFocus();
+    ImGui::Begin("In front");
+    ImGui::Button("Press");
+    ImGui::End();
+  };
+  frame(host.display, [&] { draw(true); });
+  host.page = 1;
+  for (int i = 0; i < 10; ++i) frame(host.display, [&] { draw(false); });
+  CHECK(g.NavWindow && std::strcmp(g.NavWindow->RootWindow->Name, "In front") == 0);
+}
+
 int main() {
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
@@ -561,6 +833,13 @@ int main() {
   test_small_things();
   test_buttons_in_sight();
   test_host_style_does_not_show();
+  test_forgotten_cursor();
+  test_forgotten_cursor_first_item();
+  test_hosts_own_focus_wins();
+  test_cursor_does_not_jump();
+  test_popup_keeps_its_focus();
+  test_mouse_without_cursor();
+  test_another_window_keeps_the_focus();
   ImGui::DestroyContext();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;

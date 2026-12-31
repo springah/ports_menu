@@ -50,7 +50,7 @@ class SetupPages {
   bool every_tone_ = false, in_place_ = false, old_saves_ = false, by_launcher_ = false, busy_ = false;
   char path_[256] = {};
   float fraction_ = 0.42f, scroll_ = 0.0f, scroll_max_ = 0.0f;
-  bool newer_ = false, downloading_ = false, failed_ = false;
+  bool newer_ = false, downloading_ = false, failed_ = false, update_failed_ = false;
 };
 
 }  // namespace testhost

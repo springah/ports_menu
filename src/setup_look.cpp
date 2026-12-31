@@ -141,24 +141,43 @@ SetupWindow::FontInUse::~FontInUse() {
 namespace {
 // What the window remembers from picture to picture, in ImGui's own store of the window.
 ImGuiID kept(const ImGuiWindow* window, const char* what) { return ImHashStr(what, 0, window->ID); }
+
+// Where the next picture gives the cursor to the first item, because nothing has it.
+enum : int { kNotDue, kInFoot, kInPage };
+
+// ImGui's own request for a first item: the first enabled one after this call gets the cursor with the next picture. Unlike
+// SetKeyboardFocusHere it does not begin typing in an input box.
+void ask_for_first_item(ImGuiWindow* window) {
+  ImGui::SetNavWindow(window);
+  ImGui::NavInitWindow(window, true);
+}
 }  // namespace
 
 SetupWindow::SetupWindow(const char* title, const SetupLook& look)
-    : font_(look.font), scope_(look.theme, layout_scale(look.display)), outer_(g_window), fresh_(look.take_focus) {
+    : font_(look.font), scope_(look.theme, layout_scale(look.display)), outer_(g_window) {
+  const ImGuiContext& g = *ImGui::GetCurrentContext();
+  // A page comes up in one picture only, though the host may go on asking for the focus.
+  ImGuiWindow* const was = ImGui::FindWindowByName(title);
+  const bool was_up = was && was->WasActive, same_page = was_up && was->StateStorage.GetInt(kept(was, "page")) == look.page;
+  arrives_ = look.take_focus && !(same_page && was->StateStorage.GetBool(kept(was, "fresh")));
+  // The buttons are in child windows: a window that takes the focus again while one of them has it takes the cursor off the button.
+  const bool has_focus = was_up && g.NavWindow && ImGui::IsWindowChildOf(g.NavWindow, was, true);
   ImGui::SetNextWindowPos(ImVec2(look.display.x * 0.5f, look.display.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
   ImGui::SetNextWindowSize(setup_window_size(look), ImGuiCond_Always);
   ImGui::SetNextWindowBgAlpha(1.0f);   // there is no game behind it
-  if (fresh_) ImGui::SetNextWindowFocus();
+  if (arrives_ || (look.take_focus && !has_focus)) ImGui::SetNextWindowFocus();
   ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));   // draw_cursor draws the menu's
   ImGui::Begin(title, nullptr,
                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   window_ = ImGui::GetCurrentWindow();
-  // A page comes up in one picture only, though the host may go on asking for the focus.
   ImGuiStorage& store = window_->StateStorage;
-  arrives_ = fresh_ && !(window_->WasActive && store.GetBool(kept(window_, "fresh")) && store.GetInt(kept(window_, "page")) == look.page);
-  store.SetBool(kept(window_, "fresh"), fresh_);
+  store.SetBool(kept(window_, "fresh"), look.take_focus);
   store.SetInt(kept(window_, "page"), look.page);
+  if (arrives_ || !same_page) {
+    store.SetBool(kept(window_, "cursor_owed"), true);
+    store.SetInt(kept(window_, "cursor_due"), kNotDue);
+  }
   ImGui::PushID(look.page);
   const float s = scope_.scale(), gap = ImGui::GetStyle().ItemSpacing.y;
   // The room for the foot is the most it took while the page has been up, so that a line that comes and goes in it does not move the
@@ -175,6 +194,10 @@ SetupWindow::SetupWindow(const char* title, const SetupLook& look)
   ImGui::BeginChild("page", ImVec2(0.0f, std::max(all - foot - gap - s, least)), ImGuiChildFlags_NavFlattened);
   page_ = ImGui::GetCurrentWindow();
   g_window = this;
+  // (a move is the player's, who is on the way to an item already)
+  const bool can = g.NavWindow && g.NavWindow->RootWindow == window_ && !g.ActiveId && !g.NavMoveSubmitted;
+  cursor_due_ = can ? store.GetInt(kept(window_, "cursor_due")) : kNotDue;
+  if (cursor_due_ == kInPage) ask_for_first_item(page_);
 }
 
 void SetupWindow::foot() {
@@ -184,6 +207,8 @@ void SetupWindow::foot() {
   ImGui::BeginChild("foot", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened);
   foot_ = ImGui::GetCurrentWindow();
   ImGui::Separator();
+  const ImGuiContext& g = *ImGui::GetCurrentContext();
+  if (cursor_due_ == kInFoot && !g.NavMoveSubmitted && !g.ActiveId) ask_for_first_item(foot_);   // (else: setup_focus, or a click)
 }
 
 SetupWindow::~SetupWindow() {
@@ -195,12 +220,49 @@ SetupWindow::~SetupWindow() {
   const float took = (height - one_row_) / ImGui::GetFontSize();
   store.SetFloat(ImGui::GetID("foot"), took);
   store.SetFloat(ImGui::GetID("foot_most"), foot_ && !arrives_ ? std::max(took, store.GetFloat(ImGui::GetID("foot_most"), took)) : took);
+  see_to_cursor();
   follow_cursor();
   scroll_from_foot();
   draw_cursor();
   ImGui::PopID();
   ImGui::End();
   ImGui::PopStyleColor();
+}
+
+// Every item of this picture is known here. The cursor is "owed" from when a page comes up, or the item that had it is gone, until
+// something has it; it is "due" with the next picture if the host has not said where it goes, and there is an item to have it. A
+// cursor that ImGui or the player took away from an item that is still there (Escape) is not owed: the arrows bring it back.
+void SetupWindow::see_to_cursor() {
+  ImGuiContext& g = *ImGui::GetCurrentContext();
+  ImGuiStorage& store = window_->StateStorage;
+  if (cursor_due_ != kNotDue && (g.NavMoveSubmitted || g.ActiveId)) g.NavInitResult.ID = 0;   // setup_focus has been called, or an item clicked
+  const bool given = cursor_due_ != kNotDue && g.NavInitResult.ID;
+  if (given) {
+    ImGui::SetNavCursorVisible(true);
+    if (g.NavInitResult.Window == foot_) store.SetInt(kept(window_, "cursor"), 0);   // the page stays where it is
+  }
+  store.SetInt(kept(window_, "cursor_due"), kNotDue);
+  ImGuiWindow* const w = g.NavWindow;
+  if (!w || w->RootWindow != window_ || page_->SkipItems || (foot_ && foot_->SkipItems)) return;   // (a pop-up; a minimised window)
+
+  bool gone = false;
+  if (g.NavId && !g.NavIdIsAlive) {
+    // A list out of sight has no items either. And the item that was clicked just now is only seen with the next picture.
+    const bool out_of_sight = w->Active && w->SkipItems;
+    gone = !w->Active || (!out_of_sight && (ImGuiID)store.GetInt(kept(window_, "cursor_missed")) == g.NavId);
+    store.SetInt(kept(window_, "cursor_missed"), out_of_sight ? 0 : (int)g.NavId);
+  } else {
+    store.SetInt(kept(window_, "cursor_missed"), 0);
+  }
+  const bool in_use = g.NavId && g.ActiveId == g.NavId;
+  if (in_use || (g.NavId && g.NavIdIsAlive && g.NavCursorVisible)) store.SetBool(kept(window_, "cursor_owed"), false);
+  else if (gone) store.SetBool(kept(window_, "cursor_owed"), true);
+
+  const bool navigates = (g.IO.ConfigFlags & (ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad)) != 0;
+  const bool items = page_->DC.NavLayersActiveMaskNext || (foot_ && foot_->DC.NavLayersActiveMaskNext);
+  const bool idle = !given && !g.NavMoveSubmitted && !g.ActiveId && g.NavLayer == ImGuiNavLayer_Main;
+  if (idle && navigates && items && store.GetBool(kept(window_, "cursor_owed")))
+    store.SetInt(kept(window_, "cursor_due"), cursor_due_ == kInFoot ? kInPage : kInFoot);   // the foot had none: the page then
 }
 
 // ImGui brings the item the cursor goes to into sight, not the words around it. With a pad alone the first lines of a page would
@@ -212,8 +274,8 @@ void SetupWindow::follow_cursor() {
   const ImGuiID was_id = store.GetInt(kept(window_, "cursor"));
   const float was_y = store.GetFloat(kept(window_, "cursor_y"));
   const bool in_page = g.NavWindow == page_, in_foot = foot_ && g.NavWindow == foot_;
-  if (fresh_ || !g.NavId || (!in_page && !in_foot)) {
-    if (fresh_) store.SetInt(kept(window_, "cursor"), 0);
+  if (arrives_ || !g.NavId || (!in_page && !in_foot)) {
+    if (arrives_) store.SetInt(kept(window_, "cursor"), 0);
     return;
   }
   const ImRect& item = g.NavWindow->NavRectRel[g.NavLayer];   // counted from the window's corner, without its scroll

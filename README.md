@@ -204,6 +204,9 @@ if (pmenu::setup_button("Quit")) { /* ... */ }           // goes to the next lin
   one line high, for a text that changes all the time.
 - The pad and the keyboard work through ImGui's own navigation, which the host switches on while this window is up. The cursor
   is drawn as the menu's.
+- Every state of a page that shows a button should still call `setup_focus` once when it comes up: it decides which button has the
+  cursor. If a host does not, or the item that had the cursor is gone, the first button of the foot gets it, so that the pad and the
+  keyboard always reach the buttons.
 
 ## Games on the ReXGlue SDK
 
@@ -291,7 +294,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 29".
+passed, 0 tests failed out of 30".
 
 ## The test host
 

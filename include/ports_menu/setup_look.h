@@ -58,7 +58,9 @@ struct SetupLook {
   ImVec2 display = ImVec2(1280, 720);           // the window's size in pixels
   ImVec2 size_in_letters = ImVec2(48, 33);      // the set-up window, in heights of the text; never larger than the display less a margin
   int page = 0;                                 // which of the game's pages this is: each has its own place in the text and its own foot
-  bool take_focus = false;                      // a page has just come up: the window takes the focus and starts at the top
+  // A page has just come up: the window takes the focus and starts at the top. If it stays true, the window takes the focus from
+  // other windows only, not from its own lists, buttons and pop-ups.
+  bool take_focus = false;
 };
 
 // How large the window is for this look. (Without a font: for the one in use.)
@@ -79,6 +81,7 @@ class SetupWindow {
  private:
   friend void setup_foot();
   void foot();
+  void see_to_cursor();
   void draw_cursor();
   void follow_cursor();
   void scroll_from_foot();
@@ -90,7 +93,8 @@ class SetupWindow {
   ThemeScope scope_;
   SetupWindow* outer_;
   ImGuiWindow *window_ = nullptr, *page_ = nullptr, *foot_ = nullptr;
-  bool fresh_, arrives_ = false;
+  bool arrives_ = false;
+  int cursor_due_ = 0;
   float one_row_ = 0.0f;
 };
 
@@ -136,6 +140,9 @@ void setup_progress(float fraction, const char* text);
 
 // Before an item, usually a button: if `pending`, the cursor goes there and shows, so that the first press of A or Enter works,
 // and `pending` becomes false. A disabled item is passed over for the next one.
+// Every state of a page that shows a button should still call this once when it comes up, because it decides which button has the
+// cursor. If a host does not, or the item that had the cursor is gone, SetupWindow gives it to the first button of the foot that is
+// not disabled (without one, to the first item of the page): so do not leave it to that where the first button replaces files.
 void setup_focus(bool& pending);
 
 }  // namespace pmenu

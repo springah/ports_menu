@@ -37,6 +37,7 @@ bool SetupPages::say(const std::string& word) {
   else if (word == "failed") failed_ = true;
   else if (word == "newer") newer_ = true, focus_pending_ = true;
   else if (word == "download") downloading_ = true, focus_pending_ = true;
+  else if (word == "update-failed") downloading_ = false, update_failed_ = true;
   else return false;
   return true;
 }
@@ -229,6 +230,15 @@ void SetupPages::draw_updates() {
       downloading_ = false;
       focus_pending_ = true;
     }
+    return;
+  }
+  if (update_failed_) {   // the state a page forgets: buttons, and setup_focus is not called for any of them
+    setup_text("The download was broken off. Nothing was changed.", Tone::Bad);
+    setup_foot();
+    foot_ = true;
+    if (button("Back") || back_pressed()) after_release([this] { go_to(Page::Find); });
+    ImGui::SameLine();
+    button("Play");
     return;
   }
   if (newer_) {

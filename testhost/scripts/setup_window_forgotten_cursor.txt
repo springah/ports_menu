@@ -1,0 +1,39 @@
+# A page state with buttons for which the host never calls setup_focus, while it goes on asking for the focus: pad and keys reach
+# every button all the same, from the first button of the foot.
+size 1280 800
+setup updates update-failed
+expect focus "Back"
+shot first_button_of_the_foot
+key RightArrow
+expect focus "Play"
+key Enter
+expect log-count "setup: Play" 1
+key LeftArrow
+expect focus "Back"
+key Tab
+expect focus "Play"
+press a
+expect log-count "setup: Play" 2
+press left
+expect focus "Back"
+press a
+expect focus "Browse for a file..."
+
+# what Escape and B do is still the page's own
+setup updates update-failed
+press b
+expect focus "Browse for a file..."
+setup updates update-failed
+key Escape
+expect focus "Browse for a file..."
+
+# the button that had the cursor goes with its state, on the same page
+setup updates download
+expect focus "Cancel"
+setup-say update-failed
+frames 1
+expect focus "Back"
+press right
+expect focus "Play"
+press a
+expect log-count "setup: Play" 3
