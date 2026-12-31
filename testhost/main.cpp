@@ -256,6 +256,14 @@ struct Runner {
     } else if (c == "text-size") {  // text-size normal|large|largest: the size of all text
       host->text_size = arg(1) == "largest" ? pmenu::TextSize::Larger : pmenu::text_size_of(arg(1));
       frames(2);
+    } else if (c == "setup") {   // setup <word>...: the made-up set-up window comes up anew with these; setup off: it is gone
+      host->setup = arg(1) == "off" ? nullptr : std::make_unique<testhost::SetupPages>(host->log);
+      for (size_t i = 1; host->setup && i < w.size(); ++i)
+        if (!host->setup->say(w[i])) check(false, "line " + std::to_string(line_no) + ": setup " + w[i], "unknown word");
+      frames(3);
+    } else if (c == "setup-say") {   // setup-say <word>...: in the one that is up
+      for (size_t i = 1; host->setup && i < w.size(); ++i) host->setup->say(w[i]);
+      frames(3);
     } else if (c == "rule") {
       host->menu->save_rule = arg(1) == "savebutton" ? pmenu::SaveRule::SaveButton : pmenu::SaveRule::OnClose;
     } else if (c == "shot") {
@@ -276,8 +284,14 @@ struct Runner {
       else if (k == "value") check(host->model.get(arg(2)) == arg(3), what + all, host->model.get(arg(2)));
       else if (k == "applied") check(host->applied[arg(2)] == arg(3), what + all, host->applied[arg(2)]);
       else if (k == "focus") {
-        const std::string f = host->menu->focus_description();
+        const std::string f = host->setup ? host->setup->focus() : host->menu->focus_description();
         check(f == arg(2), what + all, f);
+      } else if (k == "buttons-seen") {   // the set-up window's: none of its foot is cut off
+        const bool seen = host->setup && host->setup->all_buttons_seen();
+        check(seen == yes(2), what + all, seen ? "yes" : "no");
+      } else if (k == "page-at") {   // its page: whole, or scrolled to its top, its end, or between
+        const std::string at = host->setup ? host->setup->page_at() : "no set-up window";
+        check(at == arg(2), what + all, at);
       } else if (k == "ticks-same") {
         check(host->ticks == mark, what + all, std::to_string(host->ticks) + " vs " + std::to_string(mark));
       } else if (k == "ticks-moved") {

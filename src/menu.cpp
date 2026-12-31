@@ -823,25 +823,7 @@ void Menu::draw(const Frame& f) {
 void Menu::draw_menu(const Frame& f) {
   const Theme& t = theme_;
   const float s = scale_;
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.window_rounding * s);
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, t.frame_rounding * s);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, t.frame_rounding * s);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, t.border);
-  ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, t.border);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(t.window_padding.x * s, t.window_padding.y * s));
-  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(t.item_spacing.x * s, t.item_spacing.y * s));
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f * s, 3.0f * s));
-  ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 10.0f * s);
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, t.window_bg);
-  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-  ImGui::PushStyleColor(ImGuiCol_TitleBg, t.title_bg);
-  ImGui::PushStyleColor(ImGuiCol_TitleBgActive, t.title_bg);
-  ImGui::PushStyleColor(ImGuiCol_Border, t.border_col);
-  ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-  ImGui::PushStyleColor(ImGuiCol_Button, t.frame_bg);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, t.frame_hot);
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.accent);
-  constexpr int kColours = 9, kVars = 9;
+  detail::push_menu_style(t, s);
 
   const float margin = t.margin * s;
   // (a minimised window may say it is 0 wide)
@@ -1006,8 +988,8 @@ void Menu::draw_menu(const Frame& f) {
     ImGui::PopStyleColor();
   }
   ImGui::End();
-  ImGui::PopStyleColor(kColours);
-  ImGui::PopStyleVar(kVars);
+  ImGui::PopStyleColor(detail::kMenuStyleColours);
+  ImGui::PopStyleVar(detail::kMenuStyleVars);
 }
 
 void Menu::draw_notices(const Frame& f) {

@@ -167,6 +167,40 @@ pmenu::Row::open_page("Reset all settings", [&] {
   open list, then out of each sub page, as B does (it does not close the menu). So does a click on the entry of the left list
   that one is in, to its first page. `Page::has_own_way_back` leaves the "Back" out, as on pages that ask.
 
+## A set-up window in the same look
+
+A game may show a window of its own before it starts: find the game's files, copy them, "Play". `ports_menu/setup_look.h` gives it
+the menu's look. The pages, their words and what they do stay the game's, in plain ImGui. It needs a font and nothing else: no
+`Menu`, no settings, no running game.
+
+```cpp
+pmenu::SetupLook look;
+look.display = display_size;
+look.font = pmenu::pick_font(fonts.data(), (int)fonts.size(), display_size, pmenu::text_size_of(word));
+look.page = page;                    // a number for each page of the game's
+look.take_focus = focus_pending;     // the page has just come up
+pmenu::SetupWindow window("A game v1.0##setup", look);   // until the end of the block
+
+pmenu::setup_text("Where are your files?");              // the page: scrolls if it is higher than its room
+// ... pmenu::setup_input, ImGui::BeginChild with pmenu::setup_list_height, and so on
+
+pmenu::setup_foot();                                     // from here on: always in sight
+pmenu::setup_text(what_went_wrong, pmenu::Tone::Bad);    // nothing if it is empty
+pmenu::setup_focus(focus_pending);                       // the next button has the cursor
+if (pmenu::setup_button("Install")) { /* ... */ }
+ImGui::SameLine();
+if (pmenu::setup_button("Quit")) { /* ... */ }           // goes to the next line if it does not fit
+```
+
+- `SetupWindow` is 48 by 33 text heights, never more than the display less a margin. `ThemeScope`, which it uses, is the style
+  alone, for a window a host makes by itself. Both leave ImGui's style as they found it. The background is a little lighter than the
+  menu's (`Theme::setup_bg`), because there is no game's picture behind it.
+- `setup_text_height` is the room a wrapped text will take, `setup_list_height` a list's height above such texts: nothing has to be
+  counted in lines by hand. `setup_list_row` keeps the small button behind a long path in the list, and `setup_line` is always
+  one line high, for a text that changes all the time.
+- The pad and the keyboard work through ImGui's own navigation, which the host switches on while this window is up. The cursor
+  is drawn as the menu's.
+
 ## Games on the ReXGlue SDK
 
 The folder `rexglue/` is a second, optional library, `ports_menu_rexglue`, for games built on that SDK. It has what such
@@ -226,7 +260,7 @@ Several buttons for one action need `kWheelButtonsPerName` and `WheelSetupInfo::
 
 ## Building
 
-The library compiles against the host's Dear ImGui 1.92.x: its folder (`PMENU_IMGUI_DIR`), or, in a game's own CMake
+The library compiles against the host's Dear ImGui, 1.92.3 or later: its folder (`PMENU_IMGUI_DIR`), or, in a game's own CMake
 project that builds ImGui already, the name of that target (`PMENU_IMGUI_TARGET`, set before `add_subdirectory`; the
 game's one ImGui is then the only one in the program). Nothing of ImGui or SDL is kept here. Added by a game, only the
 library is built, not the test host.
@@ -253,7 +287,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 26".
+passed, 0 tests failed out of 28".
 
 ## The test host
 
@@ -282,9 +316,11 @@ stand-in game running on behind the menu), `extras on|off` (builds it again with
 "Extra": a switch that waits one way, a value that settles, a row that takes B, a page that is told when it is left;
 the window mode has it, a script starts without), `theme light|default` (builds it again with a
 host's own colours, or the library's), `text-size normal|large|largest`, `status <text>`, `click <x> <y> [right]`,
+`setup <word>...` (a made-up set-up window comes up in place of the game: `find`, `working`, `done` or `updates`, and what is on it, the words
+are in `testhost/setup_window.cpp`; `setup off` ends it), `setup-say <word>...` (in the one that is up),
 `mark` (remembers the tick and the settings file),
 `shot <name>`, and `expect` (open, paused, owns, draws, quit, value, shown, applied, focus, waiting, status, ticks-same,
-ticks-moved, game-input, ini, file-has, file-same, log, log-count).
+ticks-moved, game-input, ini, file-has, file-same, log, log-count, buttons-seen, page-at).
 
 In the test host F7 is the second key (Achievements) and F8 earns the next award, also while the list is up. Some
 awards have a second line. Updates has a page that asks and a made-up download with a progress row (Check now, then

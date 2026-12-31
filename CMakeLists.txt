@@ -4,11 +4,11 @@ project(ports_menu CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# The Dear ImGui to build against (1.92.x); nothing of ImGui is kept in this repository. Either the folder that holds
+# The Dear ImGui to build against (1.92.3 or later); nothing of ImGui is kept in this repository. Either the folder that holds
 # imgui.h (PMENU_IMGUI_DIR), or, for a game that builds ImGui itself, the name of its CMake target (PMENU_IMGUI_TARGET):
 # the library then takes that target's include folders and defines and links nothing, so the game's one ImGui is the
 # only one in the program.
-set(PMENU_IMGUI_DIR "" CACHE PATH "Folder holding imgui.h (Dear ImGui 1.92.x)")
+set(PMENU_IMGUI_DIR "" CACHE PATH "Folder holding imgui.h (Dear ImGui 1.92.3 or later)")
 set(PMENU_IMGUI_TARGET "" CACHE STRING "Or: the CMake target of the Dear ImGui the game already builds")
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(pmenu_top ON)
@@ -26,7 +26,7 @@ if(PMENU_IMGUI_TARGET)
     message(FATAL_ERROR "The test host builds ImGui from its folder: set PMENU_IMGUI_DIR instead of PMENU_IMGUI_TARGET")
   endif()
 elseif(NOT PMENU_IMGUI_DIR OR NOT EXISTS "${PMENU_IMGUI_DIR}/imgui.h")
-  message(FATAL_ERROR "Set PMENU_IMGUI_DIR to a folder with imgui.h (Dear ImGui 1.92.x)")
+  message(FATAL_ERROR "Set PMENU_IMGUI_DIR to a folder with imgui.h (Dear ImGui 1.92.3 or later)")
 endif()
 
 add_library(ports_menu STATIC
@@ -35,6 +35,7 @@ add_library(ports_menu STATIC
   src/shortcut.cpp
   src/pages.cpp
   src/menu.cpp
+  src/setup_look.cpp
   src/fonts.cpp)
 target_include_directories(ports_menu PUBLIC include)
 if(PMENU_IMGUI_TARGET)
@@ -99,7 +100,12 @@ if(PMENU_BUILD_TESTHOST)
   endif()
   target_link_libraries(pmenu_overlay_menu_tests PRIVATE ports_menu pmenu_imgui)
 
-  set(host_sources testhost/main.cpp testhost/host.cpp testhost/soft_raster.cpp)
+  # the look of the set-up window, and the test host's made-up one
+  add_executable(pmenu_setup_look_tests tests/setup_look_tests.cpp testhost/setup_window.cpp testhost/soft_raster.cpp)
+  target_include_directories(pmenu_setup_look_tests PRIVATE testhost)
+  target_link_libraries(pmenu_setup_look_tests PRIVATE ports_menu pmenu_imgui)
+
+  set(host_sources testhost/main.cpp testhost/host.cpp testhost/setup_window.cpp testhost/soft_raster.cpp)
   if(PMENU_SDL3_DIR)
     enable_language(C)
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -130,6 +136,7 @@ if(PMENU_BUILD_TESTHOST)
   add_test(NAME wheel_pages COMMAND pmenu_wheel_pages_tests)
   add_test(NAME common_settings COMMAND pmenu_common_settings_tests)
   add_test(NAME overlay_menu COMMAND pmenu_overlay_menu_tests)
+  add_test(NAME setup_look COMMAND pmenu_setup_look_tests)
   file(GLOB host_scripts "${CMAKE_CURRENT_SOURCE_DIR}/testhost/scripts/*.txt")
   foreach(s ${host_scripts})
     get_filename_component(name "${s}" NAME_WE)

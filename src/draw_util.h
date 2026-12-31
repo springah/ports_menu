@@ -107,6 +107,9 @@ inline const char* end_of_lines(const std::string& s, int lines, float wrap) {
     if (at < end && *at == '\n') ++at;
   }
 }
+// The style the menu's window is drawn in (setup_look.cpp has it, for the set-up window begins with the same); the caller pops this many.
+constexpr int kMenuStyleColours = 9, kMenuStyleVars = 9;
+void push_menu_style(const Theme& t, float scale);
 // The pad cursor's outline around a rectangle.
 inline void cursor_outline(ImDrawList* dl, ImVec2 a, ImVec2 b, const Theme& t, float s) {
   dl->AddRect(ImVec2(a.x - 1, a.y - 1), ImVec2(b.x + 1, b.y + 1), col(t.accent), t.frame_rounding * s, 0, 2.0f * s);

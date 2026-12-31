@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ports_menu/ports_menu.h"
+#include "setup_window.h"
 #include "soft_raster.h"
 
 namespace testhost {
@@ -26,6 +27,7 @@ struct Host {
 
   // one frame: input in, game tick, ImGui frame with the menu, draw data out
   void frame(const pmenu::RawInput& in, float dt, ImVec2 display, ImFont* const* fonts, int font_count);
+  void setup_frame(const pmenu::RawInput& in, float dt, ImVec2 display, ImFont* font);   // the same while the set-up window is up
   void draw_game_picture(ImVec2 display);
   // the capture rows' stand-in "device": any pad button, B only when asked
   pmenu::Capture detect_pad_button(bool b_too = false);
@@ -33,6 +35,7 @@ struct Host {
   pmenu::Model model;
   std::unique_ptr<pmenu::IniFile> store;
   std::unique_ptr<pmenu::Menu> menu;
+  std::unique_ptr<SetupPages> setup;   // the made-up set-up window; there is no game and no menu while it is there
   Texture icons;
   bool use_icons = true;
   bool pause_hook = false;        // give the menu the optional pause hook (set before build_menu)

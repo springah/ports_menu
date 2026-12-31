@@ -558,7 +558,8 @@ struct Theme {
   ImVec4 border_col = ImVec4(0.43f, 0.43f, 0.50f, 0.50f);
   ImVec4 text = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
   ImVec4 dim = ImVec4(0.50f, 0.50f, 0.50f, 1.00f);
-  ImVec4 marker = ImVec4(1.0f, 0.82f, 0.35f, 1.0f);       // gold, inside the menu only: "new", "next start", a row that waits
+  ImVec4 marker = ImVec4(1.0f, 0.82f, 0.35f, 1.0f);       // gold, inside the windows only, not for notices: "new", "next start", a row
+                                                          // that waits, a warning of the set-up window
   ImVec4 good = ImVec4(0.55f, 0.9f, 0.6f, 1.0f);
   ImVec4 bad = ImVec4(1.0f, 0.45f, 0.4f, 1.0f);
   // Notices have the menu's look: its background, border, rounding and text. These two are the colour of `accent`; a host
@@ -567,6 +568,11 @@ struct Theme {
   ImVec4 notice_title = ImVec4(0.26f, 0.59f, 0.98f, 1.00f);
   float notice_width = 500.0f;                             // with a heading; the most without one, where the box fits its text
   float notice_seconds = 4.0f;
+  // The set-up window (setup_look.h) lies on an empty, nearly black screen and not on the game's picture. In window_bg only its edge
+  // would show, so its background is a little lighter; and a box to type in is a dark field in it, so that an empty one is not
+  // taken for a wide button. A host with a window_bg of its own sets these two as well.
+  ImVec4 setup_bg = ImVec4(0.105f, 0.115f, 0.135f, 1.0f);
+  ImVec4 setup_field = ImVec4(0.03f, 0.035f, 0.045f, 1.0f);
 };
 
 // Picks the largest of the host's baked fonts that is not larger than theme.text_px * scale (or the smallest).

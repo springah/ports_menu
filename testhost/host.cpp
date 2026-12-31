@@ -419,7 +419,37 @@ void Host::draw_game_picture(ImVec2 display) {
   bg->AddText(ImVec2(16, display.y - 32), IM_COL32(255, 255, 255, 220), buf);
 }
 
+// Input goes through ImGui's own navigation, as it does for a game's set-up window.
+void Host::setup_frame(const RawInput& in, float dt, ImVec2 display, ImFont* font) {
+  ImGuiIO& io = ImGui::GetIO();
+  const ImGuiConfigFlags flags = io.ConfigFlags;
+  io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+  io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+  if (in.key_down)
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_GamepadStart; ++k) io.AddKeyEvent((ImGuiKey)k, in.key_down((ImGuiKey)k));
+  const Pad& p = in.pads[0];
+  const struct { ImGuiKey key; bool down; } buttons[] = {
+      {ImGuiKey_GamepadFaceDown, p.a},    {ImGuiKey_GamepadFaceRight, p.b},     {ImGuiKey_GamepadDpadUp, p.up},
+      {ImGuiKey_GamepadDpadDown, p.down}, {ImGuiKey_GamepadDpadLeft, p.left}, {ImGuiKey_GamepadDpadRight, p.right},
+  };
+  for (const auto& b : buttons) io.AddKeyEvent(b.key, p.connected && b.down);
+  time += dt;
+  io.DisplaySize = display;
+  io.DeltaTime = dt > 0.0f ? dt : 1.0f / 60.0f;
+  ImGui::NewFrame();
+  // what the real ones clear the window to
+  ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), display, ImGui::GetColorU32(ImVec4(0.05f, 0.06f, 0.08f, 1.0f)));
+  setup->draw(display, font);
+  if (setup->wants_quit) quit = true;
+  ImGui::Render();
+  io.ConfigFlags = flags;
+}
+
 void Host::frame(const RawInput& in, float dt, ImVec2 display, ImFont* const* fonts, int font_count) {
+  if (setup) {
+    setup_frame(in, dt, display, pick_font(fonts, font_count, display, text_size));
+    return;
+  }
   // input first: what the menu does not own goes to the game
   pad_held = held_buttons(in);
   // the host's second key: straight to the achievements list, and closes again; while a row waits it is only a key
