@@ -116,6 +116,7 @@ More that a host can use:
   notices get a little lower too: `Theme::small_rows` and `tiny_rows`.
 - **Lists.** `ListItem::second` is a second, dimmer line under an item's title, a translation for example. A
   `ListPage` given a `version` function asks for its items again whenever that number changes while it is shown.
+  `ListItem::icon_room` keeps the place of an icon that is not uploaded yet, so that nothing moves when it comes.
 - **Rows to read.** A text row with `takes_cursor` can be stepped onto, so that its help can show a long path in full.
   `Row::progress` is a bar with an optional text on it. The room for the help fits the longest help of the page, from
   two lines to six, so the rows do not move with the cursor.
@@ -221,7 +222,7 @@ submodules.
 | `cvar_settings.h` | settings over the SDK's cvars, and a store that changes the port's ini file in place |
 | `common_settings.h` | the settings that several games have, each declared once: Fullscreen, Window size, V-Sync, Frame rate, Antialiasing, Menu text size and others. One function for each row; the game takes those it has and gives what only it knows. Also the rows "V-Sync now" and "Antialiasing now" |
 | `keys_page.h` | the keyboard keys page over the `keybind_*` cvars, and the SDK's names for keys |
-| `achievements_page.h` | the list the SDK's AchievementManager keeps |
+| `achievements_page.h` | the list the SDK's AchievementManager keeps, with the icons the game hands over for the unlock notice (`OverlayHost::achievement_icon`) |
 | `wheel_pages.h` | the steering wheel pages over the SDK's `wheel_*` settings: the settings, pedals and buttons set by pressing them, up to four buttons for one action, live readings, a force test. A game leaves rows out and gives its own words. Built with `PMENU_REXGLUE_WHEEL` |
 | `updates_page.h` | "Check now" and what follows; how to ask, install and open a page is the host's |
 | `window_size.h` | a window size that works on the running game |
@@ -303,7 +304,7 @@ passed, 0 tests failed out of 28".
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
 needs no GPU and sends nothing to any window. (Of `rexglue/` only the ini editing,
-the store, the settings of `common_settings.h`, the wheel pages and the menu's dialog on the overlay with its notices are
+the store, the settings of `common_settings.h`, the wheel pages and the menu's dialog on the overlay with its notices and the achievements page are
 tested here, all but the ini editing over a stand-in for the SDK calls they make (`tests/fake_sdk`), in which the window, the renderer and the UI thread are all on one
 thread: it shows what is done, not how the real ones fit together in time. The rest needs the SDK and has been tried in the
 two games that use it: by script, on Windows, and one of them on Linux with a software renderer and on a Steam Deck in

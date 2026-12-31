@@ -734,15 +734,25 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
   if (sel_ >= count) sel_ = count > 0 ? count - 1 : 0;
   if (summary_) ImGui::TextUnformatted(summary_().c_str());
 
+  const auto has_room = [](const ListItem& it) { return it.icon.valid() || it.icon_room; };
+  // the icon, or the plate that keeps its place
+  const auto picture = [&](ImDrawList* on, const ListItem& it, ImVec2 a, float size, float locked) {
+    const ImVec2 b(a.x + size, a.y + size);
+    if (it.icon.valid()) {
+      on->AddImage(ImTextureRef(it.icon.texture), a, b, it.icon.uv0, it.icon.uv1, col(ImVec4(1, 1, 1, it.done ? 1.0f : locked)));
+    } else if (it.icon_room) {
+      on->AddRectFilled(a, b, col(t.frame_bg, 0.5f), t.frame_rounding * s);
+    }
+  };
   bool any_icon = false, any_second = false;
   for (const auto& it : cached_) {
-    any_icon |= it.icon.valid();
+    any_icon |= has_room(it);
     any_second |= !it.second.empty();
   }
   const float two_lines = ImGui::GetFontSize() * 2.0f + 2.0f * s;
-  float row_h = (any_icon ? 40.0f : t.row_height) * s;
+  float row_h = (any_icon ? 40.0f * ctx.rows : t.row_height) * s;   // with small text the icon gets smaller with its row
   if (any_second) row_h = std::max(row_h, two_lines + 10.0f * s);
-  const float icon = 32.0f * s, big = 64.0f * s;
+  const float icon = 32.0f * ctx.rows * s, big = 64.0f * s;
 
   // the box under the list: as high as its longest item needs (a large text needs more than the usual height), so the list
   // keeps its height as the selection moves
@@ -752,7 +762,7 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     float need = 0.0f;
     for (const auto& it : cached_) {
-      const float w = avail.x - 2.0f * st.WindowPadding.x - (it.icon.valid() ? big + st.ItemSpacing.x : 0.0f);
+      const float w = avail.x - 2.0f * st.WindowPadding.x - (has_room(it) ? big + st.ItemSpacing.x : 0.0f);
       auto height = [w](const std::string& text) { return ImGui::CalcTextSize(text.c_str(), nullptr, false, w).y; };
       need = std::max(need, height(it.title) + st.ItemSpacing.y + height(it.detail) +
                                 (it.second.empty() ? 0.0f : height(it.second) + st.ItemSpacing.y));
@@ -783,10 +793,7 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
     const ImU32 c = col(it.done ? t.text : detail::seen_on(ImVec4(0.72f, 0.72f, 0.72f, 1.0f), row_bg));
     dl->AddText(ImVec2(a.x + 6.0f * s, ty), col(detail::seen_on(it.done ? t.good : t.dim, row_bg)), it.done ? "[x]" : "[ ]");
     float x = a.x + 46.0f * s;
-    if (it.icon.valid()) {
-      dl->AddImage(ImTextureRef(it.icon.texture), ImVec2(x, a.y + (row_h - icon) * 0.5f), ImVec2(x + icon, a.y + (row_h + icon) * 0.5f),
-                   it.icon.uv0, it.icon.uv1, col(ImVec4(1, 1, 1, it.done ? 1.0f : 0.45f)));
-    }
+    picture(dl, it, ImVec2(x, a.y + (row_h - icon) * 0.5f), icon, 0.45f);
     if (any_icon) x += icon + 10.0f * s;
     const float rw = it.right.empty() ? 0.0f : ImGui::CalcTextSize(it.right.c_str()).x + 8.0f * s;
     if (rw > 0.0f) dl->AddText(ImVec2(b.x - rw, ty), c, it.right.c_str());
@@ -806,10 +813,8 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
   ImGui::BeginChild("##detail", ImVec2(0.0f, desc_h), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
   if (sel_ >= 0 && sel_ < count) {
     const ListItem& it = cached_[sel_];
-    if (it.icon.valid()) {
-      const ImVec2 p = ImGui::GetCursorScreenPos();
-      ImGui::GetWindowDrawList()->AddImage(ImTextureRef(it.icon.texture), p, ImVec2(p.x + big, p.y + big), it.icon.uv0, it.icon.uv1,
-                                           col(ImVec4(1, 1, 1, it.done ? 1.0f : 0.5f)));
+    if (has_room(it)) {
+      picture(ImGui::GetWindowDrawList(), it, ImGui::GetCursorScreenPos(), big, 0.5f);
       ImGui::Dummy(ImVec2(big, big));
       ImGui::SameLine();
     }

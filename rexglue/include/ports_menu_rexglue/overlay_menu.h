@@ -54,6 +54,7 @@ class InputSystem;
 
 namespace pmenu::rexglue {
 
+class AchievementIcons;
 class InputReader;
 
 struct OverlayHost {
@@ -83,6 +84,8 @@ struct OverlayHost {
   // with. A menu without one is fine: the game is then told at once that its list has closed.
   std::string achievements_entry = "Achievements";
   // The picture of an achievement, kept for the run; made when first asked for, which is only from PrepareOverlay. Optional.
+  // For the unlock notice and for the rows of the achievements page (achievements_page.h), which are asked for eight at a time
+  // with each PrepareOverlay from when the menu opens, each once for the run. No picture: ImTextureID_Invalid.
   std::function<ImTextureID(const rex::system::AchievementInfo&)> achievement_icon;
 
   // The cvars that hold the window's own keys: what a held one repeats is not a new press. (The SDK's binds do not look.)
@@ -216,6 +219,7 @@ class OverlayMenu {
   std::shared_ptr<WindowSize> window_size_;   // shared with what it leaves for the UI thread
   std::vector<rex::system::AchievementEvent> unlocked_;   // waiting for PrepareOverlay
   std::atomic<bool> has_unlocked_{false};
+  std::shared_ptr<AchievementIcons> icons_;   // under mutex_; shared with the achievements page. Null without achievement_icon
   std::string fullscreen_from_menu_;
   std::string focus_logged_;
   int font_logged_ = 0;

@@ -29,12 +29,17 @@ class ImGuiDrawer : public WindowInputListener {
   }
   void Draw(float seconds) {
     if (dialogs_.empty()) return;
-    GetIO().DisplaySize = ImVec2(1280, 720);
+    GetIO().DisplaySize = fake_display;
     GetIO().DeltaTime = seconds;
+    fake_drawing = true;
     ImGui::NewFrame();
     for (ImGuiDialog* dialog : std::vector<ImGuiDialog*>(dialogs_)) dialog->Draw();
     ImGui::Render();
+    fake_drawing = false;
   }
+
+  ImVec2 fake_display = ImVec2(1280, 720);
+  bool fake_drawing = false;   // inside the overlay's pass
 
  private:
   Window* window_;

@@ -1636,6 +1636,100 @@ static void test_two_line_list() {
   CHECK(box && box->Size.y == before && box->ScrollMax.y == 0.0f);
 }
 
+// An icon that comes later: with room kept for it nothing moves when it does; without, the rows are as high as they ever were.
+static void test_list_icon_room() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  std::vector<ListItem> items(3);
+  for (ListItem& it : items) it.title = std::string(1, char('a' + (&it - items.data())));
+  // long enough to be wrapped beside an icon, and not without one
+  items[1].detail = "A description that takes a few lines of the box under the list, for the place of the big icon beside it "
+                    "has to be kept as well, or the lines would break anew as it comes, and the box would grow under the list.";
+  uint64_t version = 0;
+  menu.add_page("List", std::make_unique<ListPage>("List", nullptr, [&] { return items; }, [&] { return version; }));
+  menu.open();
+  struct Seen {
+    float list = 0.0f, box = 0.0f, text = 0.0f;
+    int icons = 0;
+  };
+  const ImTextureID texture = (ImTextureID)0x1234;   // drawn by nobody here
+  const auto look = [&] {
+    ++version;
+    draw_frame(menu);
+    draw_frame(menu);
+    Seen seen;
+    const ImGuiWindow *list = drawn_window("##list"), *box = drawn_window("##detail");
+    CHECK(list != nullptr && box != nullptr);
+    if (list == nullptr || box == nullptr) return seen;
+    seen.list = list->ContentSize.y;
+    seen.box = box->Size.y;
+    seen.text = box->DC.CursorStartPos.x + box->ContentSize.x;
+    for (const ImGuiWindow* w : {list, box})
+      for (const ImDrawCmd& cmd : w->DrawList->CmdBuffer)
+        if (cmd.ElemCount != 0 && cmd.TexRef._TexID == texture) seen.icons += int(cmd.ElemCount) / 6;
+    return seen;
+  };
+  const Seen none = look();
+  for (ListItem& it : items) it.icon_room = true;
+  const Seen room = look();
+  CHECK(room.icons == 0 && room.list > none.list);
+  items[0].icon.texture = texture;   // the selected one, so it is in the box as well
+  const Seen one = look();
+  CHECK(one.icons == 2 && one.list == room.list && one.box == room.box && one.text == room.text);
+  for (ListItem& it : items) it.icon.texture = texture;
+  const Seen all = look();
+  CHECK(all.icons == 4 && all.list == room.list && all.box == room.box && all.text == room.text);
+  for (ListItem& it : items) it.icon_room = false;   // icons alone: as it was before there was room to keep
+  const Seen plain = look();
+  CHECK(plain.icons == 4 && plain.list == room.list && plain.box == room.box);
+  for (ListItem& it : items) it.icon = Icon();
+  const Seen again = look();
+  CHECK(again.icons == 0 && again.list == none.list && again.box == none.box);
+}
+
+// A list's rows go with the text size like all others. With icons they are higher, and the icon gets smaller with its row.
+static void test_list_rows_of_small_text() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  std::vector<ListItem> items(3);
+  uint64_t version = 0;
+  menu.add_page("List", std::make_unique<ListPage>("List", nullptr, [&] { return items; }, [&] { return version; }));
+  menu.open();
+  const ImTextureID texture = (ImTextureID)0x1234;   // drawn by nobody here
+  struct Want { TextSize size; float row, icon_row, icon, gap; };
+  for (const Want& want : {Want{TextSize::Tiny, 24.0f, 32.0f, 25.6f, 4.8f}, {TextSize::Small, 27.0f, 36.0f, 28.8f, 5.4f},
+                           {TextSize::Normal, 30.0f, 40.0f, 32.0f, 6.0f}, {TextSize::Large, 30.0f, 40.0f, 32.0f, 6.0f}})
+    for (const bool icons : {false, true}) {
+      for (ListItem& it : items) it.icon.texture = icons ? texture : ImTextureID_Invalid;
+      ++version;
+      for (int i = 0; i < 2; ++i) {
+        ImGui::GetIO().DisplaySize = ImVec2(1280, 720);   // scale 1
+        Frame f;
+        f.text_size = want.size;
+        ImGui::NewFrame();
+        menu.draw(f);
+        ImGui::Render();
+      }
+      const ImGuiWindow* list = drawn_window("##list");
+      CHECK(list != nullptr);
+      if (list == nullptr) continue;
+      const float row = icons ? want.icon_row : want.row;
+      CHECK(std::fabs(list->ContentSize.y - (3.0f * row + 2.0f * want.gap)) <= 3.0f);   // (ImGui puts each on a whole pixel)
+      int seen = 0;
+      for (const ImDrawCmd& cmd : list->DrawList->CmdBuffer) {
+        if (cmd.ElemCount == 0 || cmd.TexRef._TexID != texture) continue;
+        for (unsigned quad = 0; quad < cmd.ElemCount / 6; ++quad, ++seen) {
+          const ImDrawIdx* at = &list->DrawList->IdxBuffer[int(cmd.IdxOffset + quad * 6)];
+          const ImVec2 a = list->DrawList->VtxBuffer[int(cmd.VtxOffset + at[0])].pos, b = list->DrawList->VtxBuffer[int(cmd.VtxOffset + at[2])].pos;
+          CHECK(std::fabs(b.x - a.x - want.icon) < 0.1f && std::fabs(b.y - a.y - want.icon) < 0.1f);
+        }
+      }
+      CHECK(seen == (icons ? 3 : 0));
+    }
+}
+
 static void test_layout_scale() {
   for (ImVec2 d : {ImVec2(1280, 720), ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(3840, 2160), ImVec2(1024, 768), ImVec2(640, 480)})
     CHECK(layout_scale(d) == layout_scale(d.y));
@@ -3776,6 +3870,8 @@ int main() {
   test_quit_held();
   test_help_room();
   test_two_line_list();
+  test_list_icon_room();
+  test_list_rows_of_small_text();
   test_notice_places();
   test_notice_picture_fades();
   test_notice_text_level();

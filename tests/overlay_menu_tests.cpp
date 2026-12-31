@@ -1,13 +1,16 @@
 // Tests for rexglue/src/overlay_menu.cpp over tests/fake_sdk: the menu's dialog on the overlay while a notice is up, who hears
-// the window then, and the calls for notices. The window, the drawer, the renderer's lock and the UI thread are stand-ins on
-// one thread, and so is the reader of the devices (below): what the SDK's own do is not tested here.
+// the window then, the calls for notices, and when the achievements' icons are asked for. The window, the drawer, the renderer's
+// lock and the UI thread are stand-ins on one thread, and so is the reader of the devices (below): what the SDK's own do is not
+// tested here.
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -21,6 +24,7 @@
 #include <rex/ui/imgui_drawer.h>
 #include <rex/ui/window.h>
 
+#include "ports_menu_rexglue/achievements_page.h"
 #include "ports_menu_rexglue/input_reader.h"
 #include "ports_menu_rexglue/keys_page.h"
 #include "ports_menu_rexglue/overlay_menu.h"
@@ -82,10 +86,28 @@ class OtherDialog final : public rex::ui::ImGuiDialog {
   ImGuiWindowFlags flags_;
 };
 
+enum class Icons { NoPage, NotHandedOver, HandedOver };
+
 struct Game {
-  Game() {
+  explicit Game(Icons icons = Icons::NoPage) : awards(icons != Icons::NoPage) {
     fake_log.clear();
     OverlayHost host;
+    if (icons == Icons::HandedOver) {
+      host.achievement_icon = [this](const rex::system::AchievementInfo& a) {
+        CHECK(in_prepare && !drawer.fake_drawing);   // a texture is made here: never inside the overlay's pass, nor in Frame
+        asked.push_back(a.id);
+        return without.count(a.id) != 0 ? ImTextureID_Invalid : TextureOf(a.id);
+      };
+    }
+    for (uint32_t id = 101; id <= 120; ++id) {
+      rex::system::AchievementInfo a;
+      a.id = id;
+      a.label = "Award " + std::to_string(id);
+      a.description = "Done.";
+      a.unachieved_description = "To do.";
+      a.gamerscore = 10;
+      manager.fake_list.push_back(std::move(a));
+    }
     host.window = &window;
     host.drawer = &drawer;
     host.later = [this](std::function<void()> f) { ui.push_back(std::move(f)); };
@@ -116,7 +138,41 @@ struct Game {
         CHECK(menu->NoticeIn(NoticeAt::TopLeft, "too early") == 0 && !menu->NoticeText(1, "too early"));
       }).join();
       CHECK(!m.wants_draw());
+      if (awards) m.add_page("Achievements", MakeAchievementsPage("Achievements", [this] { return running ? &manager : nullptr; }));
     });
+  }
+  static ImTextureID TextureOf(uint32_t id) { return (ImTextureID)(0x1000 + id); }   // drawn by nobody here
+  // what the renderer does outside the overlay's pass, at the end of a frame
+  void prepare() {
+    in_prepare = true;
+    menu->PrepareOverlay();
+    in_prepare = false;
+  }
+  void unlock(uint32_t id) {
+    manager.fake_unlocked.insert(id);
+    for (const rex::system::AchievementInfo& a : manager.fake_list)
+      if (a.id == id) menu->ShowUnlocked({rex::system::AchievementEvent{a}});
+  }
+  struct Shown {
+    std::set<uint32_t> icons;        // of the last picture, in the rows
+    std::set<uint32_t> full;         // ... those that are not dimmed
+    float height = 0.0f;             // all rows
+  };
+  Shown shown() const {
+    Shown s;
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    for (const ImGuiWindow* w : g.Windows) {
+      if (w->LastFrameActive != g.FrameCount || std::strstr(w->Name, "##list") == nullptr) continue;
+      s.height = w->ContentSize.y;
+      for (const ImDrawCmd& cmd : w->DrawList->CmdBuffer)
+        for (const rex::system::AchievementInfo& a : manager.fake_list) {
+          if (cmd.ElemCount == 0 || cmd.TexRef._TexID != TextureOf(a.id)) continue;
+          s.icons.insert(a.id);
+          const ImDrawVert& v = w->DrawList->VtxBuffer[int(cmd.VtxOffset + w->DrawList->IdxBuffer[int(cmd.IdxOffset)])];
+          if ((v.col >> IM_COL32_A_SHIFT) == 255) s.full.insert(a.id);
+        }
+    }
+    return s;
   }
   // a second and a bit goes by, with a picture now and then
   void second() {
@@ -161,6 +217,12 @@ struct Game {
   int tries = 0;
   std::chrono::milliseconds stall{0};   // the next try takes this long
   std::function<void()> in_frame;   // runs once, inside Frame
+  const bool awards;                // there is an achievements page
+  bool running = true;              // ... and a game that has achievements
+  rex::system::AchievementManager manager;
+  std::set<uint32_t> without;       // the game has no picture for these
+  std::vector<uint32_t> asked;      // every call of achievement_icon
+  bool in_prepare = false;
   std::unique_ptr<OverlayMenu> menu;
 };
 
@@ -377,6 +439,149 @@ static void test_two_threads() {
   CHECK(!game.menu->menu().wants_draw() && !game.drawer.HasDialogs());
 }
 
+// The list is up before any icon is there, as with its own key: it is drawn as often as you like and asks for nothing, then
+// PrepareOverlay gets the icons, a few with each call and each one once, and nothing moves as they come. (That no call comes
+// from anywhere else is checked in each of them.)
+static void test_icons_come_later() {
+  Game game(Icons::HandedOver);
+  game.without = {107};
+  game.set_up();
+  game.prepare();
+  CHECK(game.asked.empty());   // the menu has not been open
+  game.menu->ToggleAchievements();
+  for (int i = 0; i < 10; ++i) game.picture();
+  const Game::Shown before = game.shown();
+  CHECK(game.asked.empty() && before.icons.empty() && before.height > 20 * 40.0f);
+  size_t had = 0;
+  int calls = 0;
+  for (; calls < 100 && had < 20; ++calls) {
+    game.prepare();
+    CHECK(game.asked.size() > had && game.asked.size() <= had + 8);
+    had = game.asked.size();
+    game.picture();
+    const Game::Shown now = game.shown();
+    CHECK(now.icons.size() == had - (had >= 7 ? 1 : 0) && now.height == before.height);
+  }
+  CHECK(calls == 3);
+  for (int i = 0; i < 20; ++i) {
+    game.prepare();
+    game.picture();
+  }
+  CHECK(game.asked.size() == 20 && std::set<uint32_t>(game.asked.begin(), game.asked.end()).size() == 20);
+  const Game::Shown after = game.shown();
+  CHECK(after.icons.size() == 19 && after.icons.count(107) == 0 && after.full.empty() && after.height == before.height);
+  CHECK(Game::logged("icons are there: 19 of 20") == 1);
+  // closed and opened again: they are kept
+  game.menu->ToggleAchievements();
+  for (int i = 0; i < 5; ++i) game.picture();
+  CHECK(!game.menu->menu().is_open());
+  game.menu->ToggleAchievements();
+  game.picture();   // the dialog goes onto the overlay
+  game.picture();
+  game.prepare();
+  CHECK(game.shown().icons.size() == 19 && game.asked.size() == 20);
+}
+
+// The menu opened on another page: the icons are there before the list is.
+static void test_icons_ahead() {
+  Game game(Icons::HandedOver);
+  game.running = false;   // no game yet, so no list
+  game.set_up();
+  game.menu->RequestOpen();
+  for (int i = 0; i < 3; ++i) {
+    game.picture();
+    game.prepare();
+  }
+  CHECK(game.asked.empty());
+  game.menu->menu().close();
+  game.picture();
+  game.running = true;
+  game.menu->RequestOpen();
+  for (int i = 0; i < 3; ++i) {
+    game.picture();
+    game.prepare();
+  }
+  CHECK(game.menu->menu().entry_label() == "One" && game.asked.size() == 20);
+  game.menu->ToggleAchievements();
+  game.picture();
+  CHECK(game.shown().icons.size() == 20);   // with its first picture
+}
+
+// One is unlocked while the list is up: its row changes, with its icon, and the notice asks for none that is there.
+static void test_icons_and_unlocks() {
+  Game game(Icons::HandedOver);
+  game.set_up();
+  game.menu->ToggleAchievements();
+  game.picture();
+  game.unlock(120);   // the last of the list, before its turn: once, for both
+  game.prepare();
+  game.picture();
+  CHECK(game.asked.size() == 9 && game.shown().full == std::set<uint32_t>{120});
+  for (int i = 0; i < 5; ++i) {
+    game.prepare();
+    game.picture();
+  }
+  CHECK(game.asked.size() == 20 && game.shown().icons.size() == 20 && game.shown().full == std::set<uint32_t>{120});
+  game.unlock(103);
+  game.picture();   // the row does not wait for PrepareOverlay
+  CHECK((game.shown().full == std::set<uint32_t>{103, 120}));
+  game.prepare();
+  CHECK(game.asked.size() == 20 && Game::logged("unlock notice, with its icon") == 2);
+}
+
+// A game that hands no icons over: no room for them, nothing asked for, and a list that is read when it is shown, as before.
+static void test_no_icons() {
+  Game with(Icons::HandedOver);   // one that has them, at the same time: they are not for the other one
+  with.set_up();
+  Game game(Icons::NotHandedOver);
+  game.set_up();
+  game.menu->ToggleAchievements();
+  for (int i = 0; i < 5; ++i) {
+    game.picture();
+    game.prepare();
+  }
+  const Game::Shown rows = game.shown();
+  CHECK(rows.icons.empty() && rows.height > 20 * 30.0f && rows.height < 20 * 40.0f);
+  game.unlock(103);
+  game.prepare();
+  game.picture();
+  CHECK(game.shown().height == rows.height && with.asked.empty() && Game::logged("unlock notice, WITHOUT its icon") == 1);
+  // a game that would hand them over and has not one: no room for them either, once that is known
+  Game none(Icons::HandedOver);
+  for (uint32_t id = 101; id <= 120; ++id) none.without.insert(id);
+  none.set_up();
+  none.menu->ToggleAchievements();
+  for (int i = 0; i < 5; ++i) {
+    none.picture();
+    none.prepare();
+  }
+  CHECK(none.asked.size() == 20 && none.shown().icons.empty() && none.shown().height == rows.height);
+}
+
+// Gone with icons still to come: nothing is asked for afterwards, and the next menu begins anew.
+static void test_gone_with_icons_to_come() {
+  {
+    Game game(Icons::HandedOver);
+    game.set_up();
+    game.menu->ToggleAchievements();
+    game.picture();
+    game.prepare();
+    CHECK(game.asked.size() == 8);
+    game.menu.reset();
+    game.drawer.Draw(1.0f / 60.0f);
+    CHECK(game.asked.size() == 8 && !game.drawer.HasDialogs());
+    game.ui.clear();
+  }
+  Game next(Icons::HandedOver);
+  next.set_up();
+  next.menu->ToggleAchievements();
+  for (int i = 0; i < 5; ++i) {
+    next.picture();
+    next.prepare();
+  }
+  CHECK(next.asked.size() == 20);
+}
+
 int main() {
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
@@ -392,6 +597,11 @@ int main() {
   test_second_by_second();
   test_calls_take_the_lock();
   test_two_threads();
+  test_icons_come_later();
+  test_icons_ahead();
+  test_icons_and_unlocks();
+  test_no_icons();
+  test_gone_with_icons_to_come();
   ImGui::DestroyContext();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;

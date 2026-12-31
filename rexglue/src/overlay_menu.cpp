@@ -19,6 +19,7 @@
 
 #include "ports_menu_rexglue/input_reader.h"
 #include "ports_menu_rexglue/keys_page.h"
+#include "achievement_icons.h"
 
 namespace pmenu::rexglue {
 namespace {
@@ -66,6 +67,8 @@ class OverlayMenu::Dialog final : public rex::ui::ImGuiDialog {
 
 OverlayMenu::OverlayMenu(OverlayHost host) : host_(std::move(host)) {
   window_size_ = std::make_shared<WindowSize>(host_.later, Cvar("window_width") + "x" + Cvar("window_height"));
+  if (host_.achievement_icon) icons_ = std::make_shared<AchievementIcons>(host_.achievement_icon);
+  AchievementIcons::SetCurrent(icons_);
 }
 
 OverlayMenu::~OverlayMenu() {
@@ -201,6 +204,7 @@ void OverlayMenu::Frame() {
 
   if (menu_->is_open() != was_open_) {
     was_open_ = menu_->is_open();
+    if (was_open_ && icons_ != nullptr) icons_->LookAhead();   // PrepareOverlay gets them
     // The game's own request has told the game already that a system screen is up; the SDK does that.
     if ((was_open_ ? !for_game_ : told_screen_up_) && host_.screen_up) host_.screen_up(was_open_);
     told_screen_up_ = was_open_ && !for_game_;
@@ -353,16 +357,22 @@ void OverlayMenu::ShowUnlocked(std::vector<rex::system::AchievementEvent> unlock
   std::lock_guard<std::recursive_mutex> lock(mutex_);
   unlocked_.insert(unlocked_.end(), std::make_move_iterator(unlocked.begin()), std::make_move_iterator(unlocked.end()));
   has_unlocked_.store(!unlocked_.empty(), std::memory_order_release);
+  if (icons_ != nullptr) icons_->ListChanged();   // the list may be up
 }
 
-// The icon's texture is made here and nowhere else: this runs outside the overlay's pass. The notice comes with the next
-// picture.
+// The icons' textures are made here and nowhere else: this runs outside the overlay's pass. The notice comes with the next
+// picture, and so do the icons that the achievements page waits for.
 void OverlayMenu::PrepareOverlay() {
-  if (!has_unlocked_.load(std::memory_order_acquire)) return;
+  const bool wanted = icons_ != nullptr && icons_->waiting();
+  if (!wanted && !has_unlocked_.load(std::memory_order_acquire)) return;
   std::lock_guard<std::recursive_mutex> lock(mutex_);
+  if (wanted) {
+    icons_->AskForSome();
+    if (!icons_->waiting()) REXLOG_WARN("menu: the achievements' icons are there: {} of {}", icons_->pictures(), icons_->known());
+  }
   for (const rex::system::AchievementEvent& event : unlocked_) {
     Icon icon;
-    if (host_.achievement_icon) icon.texture = host_.achievement_icon(event.achievement);
+    if (icons_ != nullptr) icon = icons_->AskNow(event.achievement);
     menu_->notice("Achievement unlocked", event.achievement.label + "  " + std::to_string(event.achievement.gamerscore) + "G", icon,
                   4.5f);
     REXLOG_WARN("menu: unlock notice, {} its icon", icon.valid() ? "with" : "WITHOUT");

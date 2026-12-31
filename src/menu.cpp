@@ -963,6 +963,7 @@ void Menu::draw_menu(const Frame& f) {
     PaneContext ctx;
     ctx.scale = s;
     ctx.columns = columns;
+    ctx.rows = rows_part(theme_, f.text_size);
     ctx.focused = zone_ == Zone::Pane;
     p->draw(*this, ctx);
   } else if (entry_ >= 0 && entry_ < (int)entries_.size()) {   // an action: say what A does

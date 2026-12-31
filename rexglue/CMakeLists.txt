@@ -7,6 +7,7 @@ foreach(t ${PMENU_REXGLUE_TARGETS})
 endforeach()
 
 add_library(ports_menu_rexglue STATIC
+  src/achievement_icons.cpp
   src/achievements_page.cpp
   src/common_settings.cpp
   src/cvar_settings.cpp

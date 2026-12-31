@@ -92,7 +92,7 @@ if(PMENU_BUILD_TESTHOST)
   target_link_libraries(pmenu_common_settings_tests PRIVATE ports_menu pmenu_imgui)
   # the menu's life on the overlay, over a stand-in for the SDK's window and drawer
   add_executable(pmenu_overlay_menu_tests tests/overlay_menu_tests.cpp rexglue/src/overlay_menu.cpp rexglue/src/cvar_settings.cpp
-    rexglue/src/ini_edit.cpp)
+    rexglue/src/ini_edit.cpp rexglue/src/achievements_page.cpp rexglue/src/achievement_icons.cpp)
   target_include_directories(pmenu_overlay_menu_tests PRIVATE tests/fake_sdk rexglue/include)
   target_compile_features(pmenu_overlay_menu_tests PRIVATE cxx_std_20)
   if(WIN32)

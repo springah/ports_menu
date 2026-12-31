@@ -374,6 +374,7 @@ struct PaneContext {
   float scale = 1.0f;        // layout scale (Theme sizes are multiplied by it)
   bool focused = false;      // the pad's cursor is in this pane
   float columns = 1.0f;      // Theme::label_width is multiplied by this as well: under 1 in a window higher than wide
+  float rows = 1.0f;         // under 1 with small text: Theme::small_rows, tiny_rows. Menu::theme() has it in its row_height already
 };
 
 class Page {
@@ -500,6 +501,9 @@ struct ListItem {
   // is as high as two lines. (The box under the list grows to fit its longest item, with or without second lines, up to
   // about half of the page; a second line of `detail` goes after a line break.)
   std::string second;
+  // Its icon is not uploaded yet, or there is none for it in a list that has them: an empty plate in its place, so that
+  // nothing moves when the icon comes.
+  bool icon_room = false;
 };
 class ListPage final : public Page {
  public:
