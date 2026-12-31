@@ -27,11 +27,12 @@
 //   stick_log             [Diagnostics] stick_log                false        stick_log, which the game defines
 //
 // Players have files with these sections, keys and values: none of them may ever change. (tests/common_settings_tests.cpp has
-// them written down once more.) A default is what "Reset all settings" goes back to, so it is what the game writes into a new
-// file too.
+// them written down once more.) A default is what "Reset all settings" goes back to, so it must be what
+// a new file means, whether the game writes the line into it or leaves it out.
 //
 // The file is read by the game, not here, and may hold other spellings of a value ("4x"). The game turns them into the ones the
-// rows have before the menu asks; the line in the file stays as it was typed until the player changes that setting.
+// rows have before the menu asks (else a row shows its default, or, where typed values are kept, the odd word); the line in the
+// file stays as it was typed until the player changes that setting.
 #pragma once
 
 #include <cstdint>
@@ -46,7 +47,9 @@ namespace pmenu::rexglue {
 
 using ApplyValue = std::function<void(const std::string& value)>;
 
-// A value the game itself holds, both ways in the words of the ini file. Both functions are needed.
+// A value the game itself holds, both ways in the words of the ini file. Without `apply` a row waits for the next start and says
+// so. Always give `now`: without it the row shows the default whatever the file says, a player who picks what the menu
+// believes is there already changes nothing in the file, and the log has an error that names the row.
 struct Live {
   std::function<std::string()> now;   // the one in force; asked when the menu is set up
   ApplyValue apply;                   // Setting::apply: at once on every change and on Undo, on the thread that draws the menu
@@ -73,9 +76,11 @@ HostSetting StickLogSetting();
 
 // Rows to read, for where the graphics card or the screen does not do what the row above says. Called while the page's rows
 // are put together, so that they come and go with what the renderer says. Each goes in under its setting's row, wherever that
-// is; nothing happens on a page without that row, or when there is nothing to say.
+// is; nothing happens on a page without that row, or when there is nothing to say. Call each once for a page: two calls, two rows.
 
-// What V-Sync comes to on this screen. A renderer with the same list of its own may cast: the order stays.
+// What V-Sync comes to on this screen. A renderer with the same list of its own may cast: the order here stays. Put a static_assert
+// for each of the five beside the cast, so that the game does not build once its own list has another order:
+//   static_assert(int(MyVsync::OffWaiting) == int(VsyncGives::OffWaiting));
 enum class VsyncGives {
   WhatItSays,     // no row
   OffNoTearing,   // off, and the screen never tears

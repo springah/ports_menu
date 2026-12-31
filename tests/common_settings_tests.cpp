@@ -479,6 +479,47 @@ static std::string in_words(const std::vector<Row>& rows) {
   return all;
 }
 
+// A game that leaves out a function: every row behaves the same way, and none ends the game.
+static void test_functions_left_out() {
+  using Make = std::function<HostSetting(Live)>;
+  const std::pair<Make, std::pair<const char*, const char*>> rows[] = {   // the default, and another value
+      {VsyncSetting, {"true", "false"}},
+      {[](Live live) { return FrameRateSetting(kRatesOfOne, "60", "", std::move(live)); }, {"60", "display"}},
+      {InternalResolutionSetting, {"1", "3"}},
+      {AntialiasingSetting, {"off", "4"}},
+      {MenuTextSizeSetting, {"normal", "large"}}};
+  for (const auto& [make, values] : rows)
+    for (const bool has_now : {true, false})
+      for (const bool has_apply : {true, false}) {
+        fresh_sdk();
+        const std::string other = values.second;
+        Strings applied;
+        Live live;
+        if (has_now) live.now = [other] { return other; };
+        if (has_apply) live.apply = [&applied](const std::string& v) { applied.push_back(v); };
+        HostSetting row = make(std::move(live));
+        const std::string id = row.setting.id;
+        CHECK(row.now() == (has_now ? other : values.first));
+        // without `now` it says so, once, and names the row
+        CHECK(fake_log.size() == (has_now ? 0u : 1u));
+        CHECK(has_now || (fake_log[0].rfind("error: ", 0) == 0 && fake_log[0].find("\"" + row.setting.label + "\"") != std::string::npos));
+        CHECK(row.setting.when == (has_apply ? When::Now : When::NextStart));
+        Model model;
+        model.add(row.setting);
+        const std::string to = model.get(id) == other ? values.first : other;
+        CHECK(model.set(id, to) && model.get(id) == to);
+        CHECK(applied == (has_apply ? Strings{to} : Strings{}));
+        CHECK(has_apply || rex::cvar::fake_sets.empty());
+      }
+  fake_log.clear();
+  CHECK(TextureFilteringSetting(nullptr).now() == "app" && fake_log.size() == 1);
+  fake_log.clear();
+  Held held;
+  every_row(held);
+  CHECK(fake_log.empty());   // nothing to say of rows that have it
+  CHECK(WindowSizeSetting("1920x1080", nullptr).setting.when == When::NextStart);
+}
+
 static void test_now_rows() {
   const std::pair<VsyncGives, const char*> vsync[] = {
       {VsyncGives::WhatItSays, ""},
@@ -513,6 +554,12 @@ static void test_now_rows() {
     check_same("both", in_words(rows),
                "antialiasing / Antialiasing now: 2x: no more is possible here / mute / vsync / V-Sync now: Waits for the screen");
   }
+  // a row of another kind that carries the setting's id is not the setting's row
+  std::vector<Row> with_text = page({"mute"});
+  with_text.insert(with_text.begin(), Row::text("Said of V-Sync", nullptr));
+  with_text.front().setting_id = "vsync";
+  AddVsyncNow(with_text, VsyncGives::OnWaiting);
+  CHECK(with_text.size() == 2);
   // a page without the row
   std::vector<Row> rows = page({"mute"});
   AddVsyncNow(rows, VsyncGives::OnMayTear);
@@ -528,6 +575,7 @@ int main() {
   test_monitors();
   test_some_rows();
   test_two_frame_rates();
+  test_functions_left_out();
   test_now_rows();
   std::remove(kPath);
   std::printf("%d checks, %d failed\n", g_checks, g_fails);

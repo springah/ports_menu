@@ -5,11 +5,17 @@
 #include <utility>
 
 #include <rex/cvar.h>
+#include <rex/logging.h>
 
 namespace pmenu::rexglue {
 namespace {
 
 HostSetting OfGame(Setting s, Live live) {
+  if (!live.apply) s.when = When::NextStart;   // nothing can follow a change now, and the row says so
+  if (!live.now) {   // the game's mistake: the menu may show another value than the file has
+    REXLOG_ERROR("menu: the game does not say which value \"{}\" has now; the menu shows its default", s.label);
+    live.now = [fallback = s.fallback] { return fallback; };
+  }
   s.apply = std::move(live.apply);
   return {std::move(s), std::move(live.now), nullptr};
 }
@@ -56,10 +62,11 @@ HostSetting VsyncSetting(Live renderer) {
   // (The help is only what always holds: "V-Sync now" says it when a screen cannot.)
   Setting s = Toggle(Base("vsync", "V-Sync", "No tearing, where the screen can do that without waiting.", "Display", "vsync"),
                      "true");
-  renderer.apply = [to_renderer = std::move(renderer.apply)](const std::string& v) {
-    rex::cvar::SetFlagByName("vsync", v);
-    to_renderer(v);
-  };
+  if (renderer.apply)
+    renderer.apply = [to_renderer = std::move(renderer.apply)](const std::string& v) {
+      rex::cvar::SetFlagByName("vsync", v);
+      to_renderer(v);
+    };
   return OfGame(std::move(s), std::move(renderer));
 }
 
