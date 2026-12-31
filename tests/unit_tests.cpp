@@ -3754,6 +3754,106 @@ static void test_tiny_windows() {
   CHECK(drawn_window("##entries")->Size.x == 210.0f);   // and is itself again afterwards
 }
 
+// The box in front of a list's item, in pixels: green with a tick in it where it is done, an empty grey one where it is not; on
+// the selected row and off it, with icons and without, in large and small text and window. The edges are whole pixels.
+static float light_of(uint32_t c);
+static void test_done_boxes() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  std::vector<ListItem> items(4);   // done, not, done, not
+  for (int i = 0; i < 4; ++i) items[i].done = i % 2 == 0;
+  uint64_t version = 0;
+  menu.add_page("List", std::make_unique<ListPage>("List", nullptr, [&] { return items; }, [&] { return version; }));
+  menu.open();
+  menu.nav(Nav::Right);
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
+  ImFont* const font = ImGui::GetIO().Fonts->Fonts[0];
+  const float font_size = font->LegacySize;
+  struct Box {
+    int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1, count = 0;
+    void add(int x, int y) {
+      x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x + 1), y1 = std::max(y1, y + 1), ++count;
+    }
+    int w() const { return x1 - x0; }
+    int h() const { return y1 - y0; }
+  };
+  const auto pixel = [](const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1.0f)); };
+  const auto near_to = [](uint32_t a, uint32_t b) {
+    for (int shift : {0, 8, 16})
+      if (std::abs(int((a >> shift) & 0xFF) - int((b >> shift) & 0xFF)) > 2) return false;
+    return true;
+  };
+  const uint32_t green = pixel(menu.theme().good), grey = pixel(menu.theme().dim);
+  for (const bool icons : {false, true})
+    for (const ImVec2 display : {ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(3840, 2160)})
+      // ... and the last three as the player's own sizes have them at 800 lines, the small ones with their lower rows
+      for (const auto& [px, size] : {std::pair{10.0f, TextSize::Normal}, {13.0f, TextSize::Normal}, {16.0f, TextSize::Normal},
+                                     {24.0f, TextSize::Normal}, {30.0f, TextSize::Normal}, {12.0f, TextSize::Tiny},
+                                     {14.0f, TextSize::Small}, {22.0f, TextSize::Large}})
+        for (int selected = 1; selected < 3; ++selected) {   // one of each
+          if (display.y > 800.0f && px != 16.0f) continue;   // large pictures take long
+          for (ListItem& it : items) it.icon_room = icons;
+          ++version;
+          const float scale = layout_scale(display);
+          font->LegacySize = std::floor(px * std::max(scale / 1.2f, 1.0f));
+          while (static_cast<ListPage*>(menu.current_page())->selected() > selected) menu.nav(Nav::Up);
+          while (static_cast<ListPage*>(menu.current_page())->selected() < selected) menu.nav(Nav::Down);
+          for (int i = 0; i < 3; ++i) {
+            ImGui::GetIO().DisplaySize = display;
+            Frame f;
+            f.display = display;
+            f.font = font;
+            f.text_size = size;
+            ImGui::NewFrame();
+            menu.draw(f);
+            ImGui::Render();
+          }
+          testhost::Canvas c(int(display.x), int(display.y));
+          c.render(ImGui::GetDrawData());
+          const ImGuiWindow* list = drawn_window("##list");
+          CHECK(list != nullptr);
+          if (list == nullptr) continue;
+          const float gap = menu.theme().item_spacing.y * scale;
+          const float pitch = (list->ContentSize.y + gap) / 4.0f;   // a row and the gap under it
+          int left = -1;
+          for (int i = 0; i < 4; ++i) {
+            const float top = list->DC.CursorStartPos.y + pitch * float(i);
+            // clear of the cursor's outline, and of the column behind the box
+            const int x0 = int(list->DC.CursorStartPos.x + 4.0f * scale), x1 = int(list->DC.CursorStartPos.x + 45.0f * scale);
+            const int y0 = int(top + 2.0f * scale), y1 = int(top + pitch - gap - 3.0f * scale);
+            const auto at = [&](int x, int y) { return c.pixels()[size_t(y) * size_t(c.width()) + size_t(x)]; };
+            const uint32_t row = at(x0, (y0 + y1) / 2);
+            Box ink, fill, dark;
+            for (int y = y0; y < y1; ++y)
+              for (int x = x0; x < x1; ++x) {
+                if (!near_to(at(x, y), row)) ink.add(x, y);
+                if (near_to(at(x, y), green)) fill.add(x, y);
+              }
+            CHECK(ink.count > 0 && ink.w() == ink.h() && ink.w() >= int(font->LegacySize * 0.6f) && float(ink.h()) < pitch - gap);
+            CHECK(std::fabs(float(ink.y0 + ink.y1) * 0.5f - (top + (pitch - gap) * 0.5f)) <= 1.6f);   // in the row's middle
+            if (left < 0) left = ink.x0;
+            CHECK(ink.x0 == left);
+            const uint32_t middle = at((ink.x0 + ink.x1) / 2, (ink.y0 + ink.y1) / 2);
+            if (items[i].done) {
+              // green out to the outermost pixels, and something dark inside
+              CHECK(fill.w() == ink.w() && fill.h() == ink.h());
+              for (int y = ink.y0; y < ink.y1; ++y)
+                for (int x = ink.x0; x < ink.x1; ++x)
+                  if (light_of(at(x, y)) * 4.0f < light_of(green)) dark.add(x, y);
+              CHECK(dark.count > 3);
+            } else {
+              CHECK(fill.count == 0 && near_to(middle, row));   // empty
+              const uint32_t edge = at(ink.x0, (ink.y0 + ink.y1) / 2);
+              CHECK(std::abs(int(edge & 0xFF) - int((edge >> 8) & 0xFF)) < 40);
+              CHECK(i == selected || near_to(edge, grey));      // on the highlight it is made lighter
+              CHECK(std::max(light_of(edge), light_of(row)) / std::min(light_of(edge), light_of(row)) >= 2.4f);
+            }
+          }
+        }
+  font->LegacySize = font_size;
+}
+
 // Every mark of a row can be seen, on the highlighted row and off it, whatever colours the host gives.
 static float light_of(uint32_t c) {
   const auto lin = [&](int shift) {
@@ -3907,6 +4007,7 @@ int main() {
   test_disabled_setting();
   test_off_step();
   test_latch_limit();
+  test_done_boxes();
   test_marks_seen();
   test_tiny_windows();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);

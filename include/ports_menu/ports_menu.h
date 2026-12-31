@@ -496,7 +496,7 @@ struct ListItem {
   std::string detail;       // shown in the box under the list for the selected item
   std::string right;        // right-aligned on the row ("20 G")
   Icon icon;                // optional
-  bool done = false;        // shown with a check mark; not done = dimmed
+  bool done = false;        // a green box with a tick; not done = an empty grey box, and the row dimmed
   // Optional: a second, dimmer line under the title (its translation, say). When any item has one, every row of the list
   // is as high as two lines. (The box under the list grows to fit its longest item, with or without second lines, up to
   // about half of the page; a second line of `detail` goes after a line break.)

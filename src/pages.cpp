@@ -772,6 +772,7 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
   ImGui::BeginChild("##list", ImVec2(0.0f, -(desc_h + t.item_spacing.y * s)), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNav);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float fs = ImGui::GetFontSize();
+  const float box = std::floor(std::min(fs * 1.2f, row_h * 0.7f));   // goes with the text, and never touches the next one
   for (int i = 0; i < count; ++i) {
     const ListItem& it = cached_[i];
     ImGui::PushID(i);
@@ -791,7 +792,7 @@ void ListPage::draw(Menu& menu, const PaneContext& ctx) {
     const ImVec4 row_bg = detail::over(t.selected_bg, t.window_bg, i == sel_ ? 1.0f : 0.0f);
     const float ty = a.y + (row_h - fs) * 0.5f;
     const ImU32 c = col(it.done ? t.text : detail::seen_on(ImVec4(0.72f, 0.72f, 0.72f, 1.0f), row_bg));
-    dl->AddText(ImVec2(a.x + 6.0f * s, ty), col(detail::seen_on(it.done ? t.good : t.dim, row_bg)), it.done ? "[x]" : "[ ]");
+    detail::done_box(dl, ImVec2(std::floor(std::floor(a.x) + 6.0f * s), std::floor(a.y + (row_h - box) * 0.5f)), box, it.done, t, row_bg, s);
     float x = a.x + 46.0f * s;
     picture(dl, it, ImVec2(x, a.y + (row_h - icon) * 0.5f), icon, 0.45f);
     if (any_icon) x += icon + 10.0f * s;

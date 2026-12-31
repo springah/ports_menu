@@ -36,7 +36,10 @@ void AchievementIcons::AskForSome() {
   for (int asked = 0; asked < kAtOnce && !waiting_list_.empty();) {
     const rex::system::AchievementInfo a = std::move(waiting_list_.front());
     waiting_list_.pop_front();
-    if (known_.count(a.id) != 0) continue;   // its notice was quicker
+    if (known_.count(a.id) != 0) {   // its notice was quicker
+      ++version_;   // the list may have waited for this one alone (KeepsRoom)
+      continue;
+    }
     Ask(a);
     ++asked;
   }

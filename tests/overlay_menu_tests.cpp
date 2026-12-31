@@ -556,6 +556,25 @@ static void test_no_icons() {
     none.prepare();
   }
   CHECK(none.asked.size() == 20 && none.shown().icons.empty() && none.shown().height == rows.height);
+  // the same where the only one still waited for is one that its notice has asked for already
+  std::vector<float> heights;
+  size_t asked = 0;
+  for (const Icons icons : {Icons::HandedOver, Icons::NotHandedOver}) {
+    const auto g = std::make_unique<Game>(icons);
+    g->manager.fake_list.resize(17);   // two calls and one more
+    for (uint32_t id = 101; id <= 117; ++id) g->without.insert(id);
+    g->set_up();
+    g->menu->ToggleAchievements();
+    g->picture();
+    g->unlock(117);
+    for (int i = 0; i < 5; ++i) {
+      g->prepare();
+      g->picture();
+    }
+    heights.push_back(g->shown().height);
+    asked += g->asked.size();
+  }
+  CHECK(asked == 17 && heights[0] == heights[1]);
 }
 
 // Gone with icons still to come: nothing is asked for afterwards, and the next menu begins anew.

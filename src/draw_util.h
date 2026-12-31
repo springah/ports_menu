@@ -57,6 +57,21 @@ inline ImVec4 seen_on(const ImVec4& c, const ImVec4& on, float least = kMarkCont
 inline void edge_if_lost(ImDrawList* dl, ImVec2 a, ImVec2 b, const Theme& t, const ImVec4& fill, const ImVec4& row, float s) {
   if (contrast(fill, row) < kFillContrast) dl->AddRect(a, b, col(seen_on(t.dim, row)), t.frame_rounding * s, 0, s);
 }
+// Whether an item of a list is done: a box in the theme's green with a tick in it, or an empty grey one. `at` and `size` are whole
+// pixels, and so is the line, so that the edges are sharp.
+inline void done_box(ImDrawList* dl, ImVec2 at, float size, bool done, const Theme& t, const ImVec4& row, float s) {
+  const ImVec2 to(at.x + size, at.y + size);
+  const float round = std::min(t.frame_rounding * s, size * 0.25f);
+  if (done) {
+    const ImVec4 green = over(seen_on(t.good, row), row);
+    dl->AddRectFilled(at, to, col(green), round);
+    ImGui::RenderCheckMark(dl, ImVec2(at.x + size * 0.2f, at.y + size * 0.2f), col(seen_on(over(t.window_bg, t.window_bg), green)), size * 0.6f);
+  } else {
+    const float line = std::max(1.0f, std::round(1.25f * s)), in = line * 0.5f;
+    dl->PathRect(ImVec2(at.x + in, at.y + in), ImVec2(to.x - in, to.y - in), std::max(round - in, 0.0f));
+    dl->PathStroke(col(seen_on(t.dim, row)), ImDrawFlags_Closed, line);
+  }
+}
 // Text in a box, clipped to it, with "..." when it does not fit.
 inline void text_in(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 c, const char* s, float align_x = 0.0f) {
   const float fs = ImGui::GetFontSize();
