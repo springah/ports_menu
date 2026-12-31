@@ -38,8 +38,8 @@ struct FontOptions {
 //
 // Measured with ImGui 1.92.5, all sizes: its own rasteriser (stb_truetype), which the tests here use, and FreeType
 // (IMGUI_ENABLE_FREETYPE) on Linux, by a script and not in the tests. The line, the baseline and the height of the letters are the
-// same but for FreeType's rounding to whole pixels, which makes texts up to 4 hundredths wider or narrower. Any other loader reads
-// the same numbers from the font, but has not been looked at.
+// same but for FreeType's rounding to whole pixels, which makes texts up to about 5 hundredths wider or narrower. Any other
+// loader reads the same numbers from the font, but has not been looked at.
 std::vector<ImFont*> add_fonts(ImFontAtlas& atlas, const FontOptions& options = {});
 
 }  // namespace pmenu

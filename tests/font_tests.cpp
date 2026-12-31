@@ -146,7 +146,8 @@ static void test_line_in_the_font() {
 }
 
 // The letters are as tall as Roboto Medium's at the same size, and the line, with the baseline in it, is as high as its: the
-// shares are Roboto Medium's own (1082, 1456 and 1900 of 2400). A font or a kLetterScale changed without the other fails here.
+// shares are Roboto Medium's own (1082, 1456 and 1900 of 2400). A font file with other letters or
+// another line fails here (tools/make_font.sh makes it).
 static void test_letter_height() {
   ImFontAtlas atlas;
   const std::vector<ImFont*> fonts = add_fonts(atlas);
@@ -264,6 +265,74 @@ static void test_nothing_is_cut() {
   }
 }
 
+// The tops of the lines in which this letter is seen, also a single pixel of it; the bottom of the box that cuts it in `box`.
+static std::vector<float> lines_with(ImFont* font, ImWchar letter, float* box) {
+  std::vector<float> tops;
+  const ImFontGlyph* const g = font->GetFontBaked(font->LegacySize)->FindGlyphNoFallback(letter);
+  if (!g) return tops;
+  const auto near_to = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+  for (const ImDrawList* list : ImGui::GetDrawData()->CmdLists)
+    for (const ImDrawCmd& cmd : list->CmdBuffer)
+      for (unsigned i = 0; i + 5 < cmd.ElemCount; i += 3) {
+        const ImDrawVert& a = list->VtxBuffer[(int)(cmd.VtxOffset + list->IdxBuffer[(int)(cmd.IdxOffset + i)])];
+        const ImDrawVert& c = list->VtxBuffer[(int)(cmd.VtxOffset + list->IdxBuffer[(int)(cmd.IdxOffset + i + 2)])];
+        if (!near_to(a.uv.x, g->U0) || !near_to(a.uv.y, g->V0) || !near_to(c.uv.x, g->U1) || c.uv.y <= a.uv.y) continue;
+        if (a.pos.y >= cmd.ClipRect.w) continue;
+        const float top = a.pos.y - g->Y0;
+        if (std::none_of(tops.begin(), tops.end(), [&](float t) { return std::fabs(t - top) < 0.5f; })) tops.push_back(top);
+        *box = cmd.ClipRect.w;
+      }
+  return tops;
+}
+
+// A help text of more than six lines: the first six are seen, tails and all, and of the seventh nothing, however high its
+// letters. With line breaks of its own, and wrapped.
+static void test_help_ends_with_its_last_line() {
+  ImGuiIO& io = ImGui::GetIO();
+  const std::string high = "\xC3\x85\xC3\x89\xC3\x91\xC3\x82\xC3\x8A" "g";   // capitals with a ring, an acute, a tilde, two circumflexes
+  std::string wrapped, typed = high;
+  for (int i = 0; i < 300; ++i) wrapped += high + " ";
+  for (int i = 1; i < 6; ++i) typed += "\n" + high;
+  const struct { std::string help; size_t lines; } texts[] = {
+      {typed, 6}, {typed + "\n" + high, 6}, {typed + "  \n\n" + high, 6}, {wrapped, 6}, {high + "\n\n" + high, 2}};
+  for (int i = 0; i < io.Fonts->Fonts.Size; ++i) {
+    ImFont* const font = io.Fonts->Fonts[i];
+    const float height = std::max(720.0f, font->LegacySize * 48.0f);
+    for (const auto& text : texts) {
+      Model model;
+      model.add({"c", "Row", text.help, Kind::Toggle, "false", {}, 0, 0, 1, "", When::Now, "s", "c", nullptr});
+      Menu menu(model, nullptr, Hooks());
+      menu.add_category("Page", [] { return std::vector<Row>{Row::setting("c")}; });
+      menu.open();
+      menu.nav(Nav::Right);
+      for (int n = 0; n < 4; ++n) {
+        io.DisplaySize = ImVec2(height * 16.0f / 9.0f, height);
+        io.DeltaTime = 1.0f / 60.0f;
+        ImGui::NewFrame();
+        Frame frame;
+        frame.display = io.DisplaySize;
+        frame.font = font;
+        frame.time = 0.1 * n;
+        menu.draw(frame);
+        ImGui::Render();
+      }
+      float box = 0.0f, other = 0.0f;
+      const std::vector<float> low = lines_with(font, 'g', &other);
+      for (const ImWchar letter : {ImWchar(0xC5), ImWchar(0xC9), ImWchar(0xD1), ImWchar(0xC2), ImWchar(0xCA)}) {
+        const std::vector<float> tops = lines_with(font, letter, &box);
+        if (tops.size() != text.lines) std::printf("at %.0f px: %d lines of help are seen, not %d\n", font->LegacySize, (int)tops.size(), (int)text.lines);
+        CHECK(tops.size() == text.lines);
+        for (const float top : tops) {
+          CHECK(top + font->LegacySize <= box);
+          CHECK(std::any_of(low.begin(), low.end(), [&](float l) { return std::fabs(l - top) < 0.5f; }));   // with its "g"
+        }
+      }
+      int seen = 0;
+      CHECK(letters_cut(font, &seen) == 0 && seen > 0);
+    }
+  }
+}
+
 int main() {
   ImGui::CreateContext();
   test_sizes();
@@ -273,6 +342,7 @@ int main() {
   test_line_in_the_font();
   test_letter_height();
   test_nothing_is_cut();
+  test_help_ends_with_its_last_line();   // (with the fonts of the test before it)
   ImGui::DestroyContext();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;

@@ -501,11 +501,13 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     }
   }
   const ImVec2 help_at = ImGui::GetCursorScreenPos();
-  // nothing past the most lines, but a pixel more for the last one's letters that reach a little out of it
+  // A pixel more under the last line, for its letters that reach a little out of it. What comes after the most lines is not
+  // drawn at all: the top of a high letter of the next line would show in that pixel.
+  if (help.empty()) help = " ";
   ImGui::PushClipRect(help_at, ImVec2(help_at.x + help_w, help_at.y + fs * float(help_lines) + 1.0f), true);
   ImGui::PushStyleColor(ImGuiCol_Text, t.dim);
   ImGui::PushTextWrapPos(0.0f);
-  ImGui::TextUnformatted(help.empty() ? " " : help.c_str());
+  ImGui::TextUnformatted(help.c_str(), detail::end_of_lines(help, help_lines, help_w));
   ImGui::PopTextWrapPos();
   ImGui::PopStyleColor();
   ImGui::PopClipRect();

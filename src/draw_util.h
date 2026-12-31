@@ -96,6 +96,17 @@ inline std::string middle_out(const std::string& s, float room) {
   while (head > 0 && s[head - 1] == ' ') --head;
   return s.substr(0, head) + "..." + s.substr(tail);
 }
+// Where the first `lines` lines of a text end when ImGui wraps it at `wrap`: the end of the text when it has no more of them.
+inline const char* end_of_lines(const std::string& s, int lines, float wrap) {
+  const char* at = s.c_str();
+  const char* const end = at + s.size();
+  for (;;) {
+    at = ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(), at, end, wrap);
+    if (--lines <= 0 || at >= end) return at;
+    while (at < end && (*at == ' ' || *at == '\t')) ++at;   // as ImGui goes on to the next line
+    if (at < end && *at == '\n') ++at;
+  }
+}
 // The pad cursor's outline around a rectangle.
 inline void cursor_outline(ImDrawList* dl, ImVec2 a, ImVec2 b, const Theme& t, float s) {
   dl->AddRect(ImVec2(a.x - 1, a.y - 1), ImVec2(b.x + 1, b.y + 1), col(t.accent), t.frame_rounding * s, 0, 2.0f * s);
