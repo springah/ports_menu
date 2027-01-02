@@ -484,7 +484,7 @@ void Menu::begin_capture(const std::string& setting_id) {
   cancel_capture();
   capture_id_ = setting_id;
   capture_armed_ = false;   // the key that started it must be let go first
-  capture_unarmed_for_ = 0.0f;
+  capture_unarmed_for_ = capture_escape_for_ = 0.0f;
   std::fill(std::begin(capture_b_up_), std::end(capture_b_up_), false);
   status_.clear();          // what the last one was refused for
   log("waiting for a key for " + setting_id);
@@ -522,6 +522,14 @@ void Menu::poll_capture() {
   }
   log("nothing detected for " + capture_label_);
   if (status_.empty()) status("Nothing detected.", true);   // unless the host has said why
+}
+
+void Menu::take_key(ImGuiKey key_id) {
+  const std::string name = hooks_.key_name ? hooks_.key_name(key_id) : std::string(ImGui::GetKeyName(key_id));
+  if (!name.empty()) return finish_capture(name);
+  log(std::string("refused ") + ImGui::GetKeyName(key_id) + " for " + capture_id_ + ": the host has no name for it");
+  capture_id_.clear();
+  status("This key cannot be used.", true);
 }
 
 void Menu::finish_capture(const std::string& key_name) {
@@ -803,23 +811,21 @@ bool Menu::update_input(const RawInput& in, float dt) {
         if (const auto c = capture_)
           if (c->begin) c->begin();
       }
-    } else if (key(in, ImGuiKey_Escape) || (b_pressed && !(capture_ && capture_->b_is_answer))) {
+    } else if ((capture_ && key(in, ImGuiKey_Escape)) || (b_pressed && !(capture_ && capture_->b_is_answer))) {
       cancel_capture();
     } else if (capture_) {
       poll_capture();
+    } else if (key(in, ImGuiKey_Escape)) {   // a key like any other once it has been held for a second; let go before that, it cancels
+      capture_escape_for_ += std::clamp(dt, 0.001f, 0.1f);
+      if (capture_escape_for_ >= 1.0f) take_key(ImGuiKey_Escape);
+    } else if (capture_escape_for_ > 0.0f) {
+      cancel_capture();
     } else if (in.key_down) {
       for (int kk = ImGuiKey_NamedKey_BEGIN; kk < ImGuiKey_GamepadStart; ++kk) {
         const ImGuiKey key_id = (ImGuiKey)kk;
         if (key_id == sc.key || key_id == sc.legacy_key) continue;
         if (in.key_down(key_id)) {
-          const std::string name = hooks_.key_name ? hooks_.key_name(key_id) : std::string(ImGui::GetKeyName(key_id));
-          if (name.empty()) {
-            log(std::string("refused ") + ImGui::GetKeyName(key_id) + " for " + capture_id_ + ": the host has no name for it");
-            capture_id_.clear();
-            status("This key cannot be used.", true);
-          } else {
-            finish_capture(name);
-          }
+          take_key(key_id);
           break;
         }
       }

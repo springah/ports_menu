@@ -22,5 +22,35 @@ nav a
 press b
 expect value key_a F5
 expect focus "pane:Keyboard keys/key_a"
+# the host's second key is taken already, and does not open its page either
+nav a
+key F7
+expect value key_a F5
+expect status "F7 is already used by Achievements."
+expect focus "pane:Keyboard keys/key_a"
+# Esc held for a second is the key, and goes nowhere else
+nav a
+key Escape 30
+expect value key_a F5
+nav a
+key Escape 90
+expect value key_a Escape
+expect waiting no
+expect focus "pane:Keyboard keys/key_a"
+# the words of a row that waits, at the other sizes and in the largest text
+nav a
+size 1920 1080
+shot waiting_1080
+size 3440 1440
+shot waiting_1440_wide
+size 3840 2160
+shot waiting_2160
+text-size large
+shot waiting_2160_large
+size 1280 800
+shot waiting_large
+text-size normal
+key F5
+expect value key_a F5
 close
 expect ini keys key_a F5

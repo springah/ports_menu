@@ -443,7 +443,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
         case Kind::KeyBind: {
           dl->AddRectFilled(va, vb, frame, fr);
           const bool capturing = menu.capturing_key() && is_cursor;
-          if (capturing) detail::text_in(dl, ia, ib, col(detail::seen_on(t.marker, frame_bg)), "Press a key (Esc cancels)");
+          if (capturing) detail::text_in(dl, ia, ib, col(detail::seen_on(t.marker, frame_bg)), "Press a key (Esc cancels, hold for Esc)");
           else detail::text_in(dl, ia, ib, txt, m.shown(st->id).c_str());
           break;
         }

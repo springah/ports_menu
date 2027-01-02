@@ -99,10 +99,13 @@ std::unique_ptr<Page> MakeKeysPage(Menu& menu, std::string title, std::span<cons
     for (const KeyRow& key : keys)
       if (menu.model().find(key.cvar) != nullptr) rows.push_back(Row::setting(key.cvar));
     rows.push_back(Row::action("All keys", "Default keys", [&menu, keys] {
-      std::vector<std::string> ids;
+      std::vector<std::string> ids, kept;
       for (const KeyRow& key : keys) ids.push_back(key.cvar);
-      menu.status(menu.model().reset_some(ids) != 0 ? "The keys are back to their defaults." : "The keys are at their defaults already.",
-                  false);
+      const bool changed = menu.model().reset_some(ids, &kept) != 0;
+      std::string labels;
+      for (const std::string& id : kept) labels += (labels.empty() ? "" : ", ") + menu.model().find(id)->label;
+      if (!kept.empty()) menu.status("Left as it was, its default key is in use: " + labels + ".", true);
+      else menu.status(changed ? "The keys are back to their defaults." : "The keys are at their defaults already.", false);
     }));
     rows.back().help = "\"Undo changes\" puts them back until the menu is closed.";
     return rows;

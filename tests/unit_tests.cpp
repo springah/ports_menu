@@ -826,6 +826,172 @@ static void test_shared_keys_and_names() {
   CHECK(m.get("menu_up") == "Control" && m.get("brake") == "Control");
 }
 
+// Resetting some rows leaves no key on two of them: a row whose default key another one holds, one that is not reset, stays.
+static void test_reset_of_some_keys() {
+  Model m;
+  auto bind = [&](const char* id, const char* key, const char* scope = "") {
+    Setting s{id, id, "", Kind::KeyBind, key, {}, 0, 0, 1, "", When::Now, "keys", id, nullptr};
+    s.key_scope = scope;
+    m.add(std::move(s));
+  };
+  bind("fire", "Space");
+  bind("jump", "J");
+  bind("duck", "D, X");
+  bind("gas", "W", "driving");
+  bind("up", "U", "menus");
+  auto keys = [&](const char* fire, const char* jump, const char* duck) {
+    m.set("fire", fire);
+    m.set("jump", jump);
+    m.set("duck", duck);
+  };
+  std::vector<std::string> kept;
+  // another row has the default key
+  keys("Q", "Space", "D, X");
+  CHECK(m.reset_some({"fire"}, &kept) == 0 && m.get("fire") == "Q" && kept == std::vector<std::string>({"fire"}));
+  CHECK(!m.reset("fire") && m.get("fire") == "Q" && m.key_user("Space") == m.find("jump"));
+  // both are reset: in either order
+  for (const std::vector<std::string>& ids : {std::vector<std::string>{"fire", "jump"}, {"jump", "fire"}}) {
+    keys("J", "Space", "D, X");
+    CHECK(m.reset_some(ids, &kept) == 2 && m.get("fire") == "Space" && m.get("jump") == "J" && kept.empty());
+  }
+  // one that stays holds a key that the next one wants: it stays as well, in either order; one key of several counts
+  for (const std::vector<std::string>& ids : {std::vector<std::string>{"fire", "jump"}, {"jump", "fire"}}) {
+    keys("J", "Q", "x, Space");
+    CHECK(m.reset_some(ids, &kept) == 0 && m.get("fire") == "J" && m.get("jump") == "Q" && kept.size() == 2);
+  }
+  keys("X", "Q", "B");
+  CHECK(m.reset_some({"duck", "jump"}, &kept) == 1 && m.get("duck") == "B" && m.get("jump") == "J" && kept == std::vector<std::string>({"duck"}));
+  // another scope's key is no obstacle; one without a scope is
+  m.set("gas", "G");
+  m.set("up", "W");
+  CHECK(m.reset("gas") && m.get("gas") == "W" && m.get("up") == "W");
+  m.set("gas", "G");
+  m.set("up", "U");
+  m.set("fire", "W");
+  CHECK(!m.reset("gas") && m.get("gas") == "G");
+  // all of them: always
+  CHECK(m.reset_all() == 3 && m.get("fire") == "Space" && m.get("duck") == "D, X" && m.get("gas") == "W");
+  // two rows that were declared with the same default, and one that is at it already: nothing to keep
+  bind("twin", "Space");
+  CHECK(m.reset_some({"fire", "twin"}, &kept) == 0 && kept.empty());
+}
+
+// Escape on a row that waits for a key: let go again it cancels, held for a second it is the key. And the ways out.
+static void test_escape_for_a_row() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("k"), Row::setting("t")}; });
+  RawInput in;
+  in.pads[0].connected = true;
+  std::vector<ImGuiKey> held;
+  in.key_down = [&](ImGuiKey k) { return std::find(held.begin(), held.end(), k) != held.end(); };
+  float dt = 1.0f / 60.0f;
+  auto seconds = [&](float s) {
+    for (int i = 0; i < int(s * 60.0f + 0.5f); ++i) menu.update_input(in, dt);
+  };
+  auto wait = [&] {
+    menu.nav(Nav::Accept);
+    seconds(0.1f);
+    CHECK(menu.capturing_key());
+  };
+  auto on_row = [&] { return menu.is_open() && !menu.capturing() && menu.focus_description() == "pane:One/k"; };
+  menu.open_at("One");
+  seconds(0.1f);
+  // a tap, also a slow one: nothing is taken, and it is not Back either
+  for (const float tap : {1.0f / 60.0f, 0.5f}) {
+    wait();
+    held = {ImGuiKey_Escape};
+    seconds(tap);
+    CHECK(menu.capturing() && m.get("k") == "Space");
+    held.clear();
+    seconds(0.1f);
+    CHECK(on_row() && m.get("k") == "Space");
+  }
+  // a tap where the host knows no time
+  wait();
+  dt = 0.0f;
+  held = {ImGuiKey_Escape};
+  seconds(0.1f);
+  held.clear();
+  seconds(0.1f);
+  dt = 1.0f / 60.0f;
+  CHECK(on_row() && m.get("k") == "Space");
+  // held: it is the key, and held on it does nothing else
+  wait();
+  held = {ImGuiKey_Escape};
+  seconds(1.1f);
+  CHECK(on_row() && m.get("k") == "Escape");
+  seconds(2.0f);
+  CHECK(on_row());
+  held.clear();
+  seconds(0.1f);
+  CHECK(on_row());
+  // it is Back again
+  held = {ImGuiKey_Escape};
+  seconds(0.1f);
+  held.clear();
+  seconds(0.1f);
+  CHECK(menu.is_open() && menu.focus_description() == "list:One");
+  menu.nav(Nav::Right);
+  // pad B is the way out also while Escape is stuck, and so is the shortcut
+  m.set("k", "Q");
+  wait();
+  held = {ImGuiKey_Escape};
+  seconds(0.1f);
+  in.pads[0].b = true;
+  seconds(0.1f);
+  CHECK(on_row() && m.get("k") == "Q");
+  in.pads[0].b = false;
+  held.clear();
+  seconds(0.1f);
+  wait();
+  held = {ImGuiKey_Escape};
+  seconds(0.1f);
+  held = {ImGuiKey_Escape, shortcut().key};
+  seconds(0.1f);
+  CHECK(!menu.is_open() && !menu.capturing() && m.get("k") == "Q");
+  held.clear();
+  seconds(0.1f);
+  // another key beside it is not taken; the next wait counts from the beginning
+  menu.open_at("One");
+  seconds(0.1f);
+  wait();
+  held = {ImGuiKey_Escape};
+  seconds(0.8f);
+  held = {ImGuiKey_Escape, ImGuiKey_J};
+  seconds(0.1f);
+  held.clear();
+  seconds(0.1f);
+  CHECK(on_row() && m.get("k") == "Q");
+  wait();
+  held = {ImGuiKey_Escape};
+  seconds(0.5f);
+  CHECK(menu.capturing());
+  held.clear();
+  seconds(0.1f);
+  CHECK(on_row() && m.get("k") == "Q");
+}
+
+// A host's second key as a setting without a row and without a place in the store: refused on a row like any other key in use.
+static void test_second_key_is_taken() {
+  std::map<std::string, std::string> applied;
+  Model m = make_model(&applied);
+  m.add({"list_key", "Achievements", "", Kind::KeyBind, "F7", {}, 0, 0, 1, "", When::Now, "", "", nullptr});
+  Menu menu(m, nullptr, Hooks());
+  menu.add_category("One", [] { return std::vector<Row>{Row::setting("k")}; });
+  RawInput in;
+  ImGuiKey down = ImGuiKey_None;
+  in.key_down = [&](ImGuiKey k) { return down != ImGuiKey_None && k == down; };
+  menu.open_at("One");
+  menu.update_input(in, 1.0f / 60.0f);
+  menu.nav(Nav::Accept);
+  menu.update_input(in, 1.0f / 60.0f);
+  down = ImGuiKey_F7;
+  menu.update_input(in, 1.0f / 60.0f);
+  CHECK(!menu.capturing() && m.get("k") == "Space" && menu.status_text() == "F7 is already used by Achievements.");
+}
+
 static void test_capture_row() {
   std::map<std::string, std::string> applied;
   Model m = make_model(&applied);
@@ -3951,6 +4117,9 @@ int main() {
   test_held_direction();
   test_keys_in_use();
   test_shared_keys_and_names();
+  test_reset_of_some_keys();
+  test_escape_for_a_row();
+  test_second_key_is_taken();
   test_capture_row();
   test_direct_open();
   test_ini_text();

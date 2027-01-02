@@ -239,7 +239,9 @@ bool Model::adopt(const std::string& id, const std::string& value) {
   return true;
 }
 
-bool Model::reset(const std::string& id) {
+bool Model::reset(const std::string& id) { return reset_some({id}) != 0; }
+
+bool Model::put_back(const std::string& id) {
   const Setting* s = find(id);
   if (!s) return false;
   // a slider shown at its fallback because that is the step nearest to what the store has: not there yet
@@ -250,14 +252,30 @@ bool Model::reset(const std::string& id) {
   }
   return set(id, s->fallback);
 }
-int Model::reset_some(const std::vector<std::string>& ids) {
+int Model::reset_some(const std::vector<std::string>& ids, std::vector<std::string>* kept) {
+  // One that stays holds its key, which may be the fallback of another: so until no more of them stay.
+  std::vector<std::string> go = ids, stay;
+  const auto in_the_way = [&](const std::string& id) {
+    const Setting* s = find(id);
+    if (!s || s->kind != Kind::KeyBind || get(id) == s->fallback) return false;
+    for (const auto& other : settings_) {
+      if (other->kind != Kind::KeyBind || other.get() == s || may_share_key(*s, *other)) continue;
+      if (std::find(go.begin(), go.end(), other->id) != go.end()) continue;
+      for (const auto& want : split_keys(s->fallback))
+        for (const auto& has : split_keys(get(other->id)))
+          if (lower(want) == lower(has)) return true;
+    }
+    return false;
+  };
+  for (auto at = go.begin(); (at = std::find_if(go.begin(), go.end(), in_the_way)) != go.end(); go.erase(at)) stay.push_back(*at);
+  if (kept) *kept = stay;
   int n = 0;
-  for (const auto& id : ids) n += reset(id) ? 1 : 0;
+  for (const auto& id : go) n += put_back(id) ? 1 : 0;
   return n;
 }
 int Model::reset_all() {
   int n = 0;
-  for (auto& s : settings_) n += reset(s->id) ? 1 : 0;
+  for (auto& s : settings_) n += put_back(s->id) ? 1 : 0;
   return n;
 }
 

@@ -68,10 +68,13 @@ More that a host can use:
 
 - **A second key.** `menu.toggle_at("Achievements")` opens the menu straight onto that entry, the cursor in its rows,
   and closes it again; `open_at` only opens. A plain open afterwards is where the player was before, unless the
-  player went to another entry during the visit. `Hooks::closed` is called once each time the menu has closed.
+  player went to another entry during the visit. `Hooks::closed` is called once each time the menu has closed. Add the key
+  to the model as a `KeyBind` setting too, so that no key row can take it: with a row of its own, or without one and with
+  an empty `key`, and then it is not stored.
 - **Key rows** (`Kind::KeyBind`). A value may hold several keys, "UpArrow, W"; a press replaces them all. A key that
   another key setting uses is refused and the status line says which one has it. The menu's own shortcut is never
-  taken. Pad X or Delete clears the row. Settings whose `key_scope` differs ("driving", "menus") are never in use at
+  taken. Esc cancels when it is let go, and held for a second it is the key; pad B always cancels. Pad X or Delete clears
+  the row. Settings whose `key_scope` differs ("driving", "menus") are never in use at
   the same time and may hold the same key; one without a scope shares with nobody. Names are ImGui's, or the host's own
   with `Hooks::key_name`, which can also turn a key down.
 - **Capture rows** (`Row::capturing`). A row that waits for something only the host can detect, such as an axis or a
@@ -101,7 +104,8 @@ More that a host can use:
 - **When to draw.** `Menu::wants_draw` is false when neither the menu nor a notice is up, for a host that would rather
   not build an ImGui frame then.
 - **Defaults.** `Model::reset`, `reset_some` and `reset_all` put settings back to their fallback; "Undo changes"
-  still undoes that.
+  still undoes that. A key setting whose default key is on a row that is not reset with it stays as it is; `reset_some`
+  says which.
 - **Windows that stand on end.** Sizes follow the window's shorter side, and in a window higher than wide the columns
   give way. Pass the whole display size to `pick_font`, not only its height, so that the text follows too.
 - **The font.** `add_fonts` (`ports_menu/fonts.h`) adds Noto Sans Regular, which is inside the library, to the host's atlas in

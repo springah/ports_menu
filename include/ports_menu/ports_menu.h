@@ -32,7 +32,9 @@
 //     shows is what is applied and written, also when it is that nearest step; Undo puts back the value of the file.)
 //
 // A host's second key (optional): on its press call menu.toggle_at("Achievements") before that frame's
-// update_input(), and not while menu.capturing() (the key is then the answer to the waiting row).
+// update_input(), and not while menu.capturing() (the key is then the answer to the waiting row). So that no key row can take
+// it, it is a KeyBind setting of the Model as well: with a row if the player may change it, else without one and with an empty
+// `key`, which keeps it out of the store.
 //
 // Pausing (contract):
 //   Pausing is not required and is not the expected default. The game normally keeps running behind the open menu
@@ -266,8 +268,10 @@ class Model {
 
   // Back to the fallback, applying each value that changes. Part of the open menu's session: Undo puts them back.
   // (A slider that only shows its fallback as the step nearest to what the store has gets it now.)
-  bool reset(const std::string& id);                      // false when it was at its fallback already
-  int reset_some(const std::vector<std::string>& ids);    // how many changed
+  // A KeyBind setting whose fallback holds a key that a setting uses which is not reset with it stays as it is, as if that key
+  // had been pressed for it: no key is on two rows afterwards. `kept` gets the ids of those.
+  bool reset(const std::string& id);                      // false when it was at its fallback already, or stays as it is
+  int reset_some(const std::vector<std::string>& ids, std::vector<std::string>* kept = nullptr);   // how many changed
   int reset_all();
 
   // The menu opened: the values to go back to.
@@ -282,6 +286,7 @@ class Model {
   bool waits_for_restart(const std::string& id) const;
 
  private:
+  bool put_back(const std::string& id);   // to its fallback, whoever has its key
   void take(const Setting& s, const std::string& v);   // the new value, already checked
   void hand_over(const Setting& s, bool at_once);   // the present value to apply, now or when it has settled
   void apply_settled(const Setting& s);
@@ -730,7 +735,8 @@ class Menu {
   // one: held Right would switch it on and off ten times a second.
   bool nav_is_repeat() const { return nav_repeat_; }
 
-  // A key-binding row is waiting for a key: the next key pressed is the binding, Esc or B cancels. A key another
+  // A key-binding row is waiting for a key: the next key pressed is the binding, Esc or B cancels. Esc cancels when it is let
+  // go; held for a second it is the binding itself (pad B cancels also then, and the shortcut closes the menu). A key another
   // KeyBind setting uses is refused, and the status line says which one has it, unless the two may share it
   // (Setting::key_scope). The shortcut and the legacy key are never taken: they close the menu here too.
   bool capturing_key() const { return !capture_id_.empty(); }
@@ -821,6 +827,7 @@ class Menu {
   std::vector<Button> buttons();
   void draw_menu(const Frame& f);
   void draw_notices(const Frame& f);
+  void take_key(ImGuiKey key_id);
   void finish_capture(const std::string& key_name);
   void poll_capture();
   void make_navs(const RawInput& in, float dt);
@@ -848,6 +855,7 @@ class Menu {
   std::string capture_label_;
   bool capture_armed_ = false;           // what started the wait has been let go
   float capture_unarmed_for_ = 0.0f;
+  float capture_escape_for_ = 0.0f;      // a key row: seconds Escape has been held since it listens
   bool capture_b_up_[4] = {};            // per pad: B has been up since the row was chosen, so that a press of it cancels
   int after_answer_ = 0;                 // frames in which its answer may still show on the pad (Capture::b_is_answer)
   std::string status_;

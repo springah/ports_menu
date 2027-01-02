@@ -112,6 +112,8 @@ Host::Host(const std::string& ini_path) {
     if (s.id == "key_up" || s.id == "key_down") s.key_scope = "menus";
     add(std::move(s));
   }
+  // the host's second key (Host::frame): no row and not stored, only so that no row can take it
+  add({"list_key", "Achievements", "", Kind::KeyBind, "F7", {}, 0, 0, 1, "", When::Now, "", "", nullptr});
   // Debug
   add({"log_level", "Log detail", "", Kind::Choice, "info", {C("error", "Errors"), C("warn", "Warnings"), C("info", "Normal"), C("debug", "Everything")},
        0, 0, 1, "", When::Now, "debug", "log_level", nullptr});
@@ -256,7 +258,7 @@ void Host::build_menu() {
         std::vector<Row> r;
         std::vector<std::string> ids;
         for (auto& s : model.settings())
-          if (s->kind == Kind::KeyBind) ids.push_back(s->id);
+          if (s->kind == Kind::KeyBind && !s->key.empty()) ids.push_back(s->id);
         for (const auto& id : ids) r.push_back(Row::setting(id));
         r.push_back(Row::action("All keys", "Default keys", [this, ids] {
           menu->status(model.reset_some(ids) ? "The keys are back to their defaults." : "The keys are at their defaults already.", false);
