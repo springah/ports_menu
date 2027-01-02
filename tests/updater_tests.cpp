@@ -2,8 +2,9 @@
 //
 // Nothing here reaches the real release service or a real program: a small server in this process (local_server.h, on 127.0.0.1)
 // stands in for the one, and a folder of made-up files for the other. The made-up program is the first 4 KB of this test
-// program with filler behind them, which is all the updater looks at; only the group "running" starts one, a copy of this test
-// program that updates itself while it runs. No window is opened and no message box shown.
+// program with filler behind them, which is all the updater looks at; only two groups start one, a copy of this test program:
+// "running", where it updates itself while it runs, and "start_check", where it asks from a kept folder. No window is opened and no
+// message box shown.
 //
 // Usage: pmenu_updater_tests <group> <folder>; it works in a new folder inside that one and removes it.
 // (child-install, child-start, child-keep, child-start-check and as-game are for the processes the tests start themselves.)
@@ -279,10 +280,13 @@ static void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(
 // waits for the request itself, whose own limits are 10 to 15 s for each step, or for a server that never ends.
 static const int kTolerance = 2000;
 
-#ifndef _WIN32
 // Where this program is; "" when the system does not say.
-static std::string self_path() {
-#ifdef __APPLE__
+static fs::path own_path() {
+#if defined(_WIN32)
+  std::wstring path(32768, L'\0');
+  path.resize(GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())));
+  return path;
+#elif defined(__APPLE__)
   std::string path(1024, '\0');
   uint32_t size = static_cast<uint32_t>(path.size());
   if (_NSGetExecutablePath(path.data(), &size) != 0) {  // too short: `size` now says how much it takes
@@ -294,18 +298,17 @@ static std::string self_path() {
   return path.c_str();  // up to its end, not the whole buffer
 #else
   std::error_code ec;
-  return fs::read_symlink("/proc/self/exe", ec).string();
+  return fs::read_symlink("/proc/self/exe", ec);
 #endif
 }
-#endif
 
-// This test program once more, as a process of its own. Answers with its exit code; `ms` is how long it lived.
-static int run_self(const std::string& what, const std::string& how, int& ms) {
+// This test program once more, or the copy of it at `program`, as a process of its own. Answers with its exit code; `ms` is how long it
+// lived.
+static int run_self(const std::string& what, const std::string& how, int& ms, const fs::path& program = own_path()) {
   const auto from = Clock::now();
   int code = -1;
 #ifdef _WIN32
-  std::wstring self(32768, L'\0');
-  self.resize(GetModuleFileNameW(nullptr, self.data(), DWORD(self.size())));
+  const std::wstring self = program.wstring();
   std::wstring command = L"\"" + self + L"\" " + std::wstring(what.begin(), what.end()) + L" " + std::wstring(how.begin(), how.end());
   STARTUPINFOW startup = {};
   startup.cb = sizeof(startup);
@@ -322,7 +325,7 @@ static int run_self(const std::string& what, const std::string& how, int& ms) {
     CloseHandle(process.hProcess);
   }
 #else
-  const std::string self = self_path();
+  const std::string self = program.string();
   if (self.empty()) {
     std::printf("  this program cannot find out where it is itself, and so cannot start itself\n");
     return code;  // no child's: the caller's CHECK fails
@@ -343,8 +346,25 @@ static int run_self(const std::string& what, const std::string& how, int& ms) {
 
 // What it does: a program that asks at its start and then ends, in the middle of the question or after the limit.
 static StartCheck g_kept;  // one that is still there when the program's own objects go
+static const int kLeftOut = 10, kAsked = 11;  // what the two below answer with
 static int start_child(const std::string& how) {
   StartOptions options;
+  if (how == "by-hand") {
+    return Check(config_of("1.0.0")).get().status == Release::Status::kNewer ? kAsked : 1;
+  }
+  if (how == "from-here") {
+    std::vector<std::string> lines;
+    options.log = [&lines](const std::string& line) { lines.push_back(line); };
+    const StartCheck check(config_of("1.0.0"), options);
+    if (check.Look() == Found::kNothing) {  // at once, and for good
+      const std::string line =
+          "update check at start: this program runs from the kept folder \"previous version\", so the check at start is left out";
+      const bool right = check.Wait() == Found::kNothing && lines == std::vector<std::string>{line} && check.release().tag.empty() &&
+                         check.release().status == Release::Status::kError;
+      return right ? kLeftOut : 1;
+    }
+    return check.Wait() == Found::kNewer && lines.size() == 1 ? kAsked : 1;
+  }
   options.limit = std::chrono::milliseconds(how == "wait" ? 700 : 15000);
   g_kept = StartCheck(config_of("1.0.0"), options);
   if (how == "wait" && g_kept.Wait() != Found::kNothing) {
@@ -357,7 +377,7 @@ static int start_child(const std::string& how) {
   return HoldExit() ? 0 : 1;  // what a program asks before it ends: a check is no reason to wait
 }
 
-static void start_check() {
+static void start_check(const fs::path& work) {
   LocalServer server;
   CHECK(server.port() != 0);
   set_env(kUrl, server.url());
@@ -562,6 +582,44 @@ static void start_check() {
     const StartCheck off;
     CHECK(off.Look() == Found::kNothing && off.Wait() == Found::kNothing && off.release().tag.empty() && server.requests().empty());
   }
+  // A copy of this program in a folder of that name: what counts is where the running program lies.
+  {
+    struct Place {
+      const char* folder;
+      bool list;
+      bool kept;
+    };
+    const std::vector<Place> places = {
+#ifdef __APPLE__
+        {"a/previous version", true, false},  // nothing is kept there, and the folder is not looked up
+#else
+        {"a/previous version", true, true},
+#endif
+#ifdef _WIN32
+        {"b/Previous Version", true, true},  // the same name to Windows
+#endif
+        {"c/previous version", false, false},
+        {"d/game", true, false},
+        {"e/previous version/game", true, false},
+    };
+    for (const Place& place : places) {
+      g_case = std::string("started from \"") + place.folder + "\", " + (place.list ? "with" : "without") + " the list";
+      const fs::path folder = work / place.folder, program = folder / "game.exe";
+      fs::create_directories(folder);
+      fs::copy_file(own_path(), program);
+      if (place.list) {
+        std::ofstream(folder / kPreviousList) << "v 1.0.0 v9.9.9\n";
+      }
+      server.clear();
+      server.set(kList, newer);
+      int ms = 0;
+      CHECK(run_self("child-start-check", "from-here", ms, program) == (place.kept ? kLeftOut : kAsked));
+      CHECK(server.requests().size() == (place.kept ? 0u : 1u));
+      if (place.kept) {  // the button asks from there as from anywhere
+        CHECK(run_self("child-start-check", "by-hand", ms, program) == kAsked && server.requests().size() == 1);
+      }
+    }
+  }
   g_case = "begun and dropped, again and again";
   for (int round = 0; round < 150; ++round) {
     LocalServer::Answer a = newer;
@@ -624,12 +682,6 @@ static std::string read(const fs::path& path) {
 static void write(const fs::path& path, const std::string& data) {
   fs::create_directories(path.parent_path());
   std::ofstream(path, std::ios::binary | std::ios::trunc) << data;
-}
-
-static fs::path own_path() {
-  std::wstring path(32768, L'\0');
-  path.resize(GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())));
-  return path;
 }
 
 static std::string sha256(const std::string& data) {
@@ -1753,7 +1805,7 @@ static int run(const std::string& group, const fs::path& folder) {
   } else if (group == "check") {
     checks();
   } else if (group == "start_check") {
-    start_check();
+    start_check(work);
 #ifdef _WIN32
   } else if (group == "download") {
     download(work);

@@ -167,7 +167,10 @@ std::future<Release> Check(const Config& config);
 // not know of it), and it calls nothing of the program's.
 //
 // The object is a handle: copies are the same one question, and may be used from different threads. Made without arguments it asks nobody and
-// answers kNothing, which is right for a program whose player has switched the check off.
+// answers kNothing, which is right for a program whose player has switched the check off. Made with arguments it does the same, at once and
+// with its line for the log, when the running program lies in a folder named kPreviousFolder with kPreviousList in it: that is the kept
+// version, started where it lies, and a yes would install the newer one in there. (Not on macOS, where nothing is kept and the program's
+// folder is not looked up.) Check asks from there too.
 struct StartOptions {
   std::string skip;                              // the release the player does not want to be asked about, as he was shown it ("v1.3.7"); ""
   std::function<void(const std::string& line)> log;   // called once, from Look or Wait, with what came of it

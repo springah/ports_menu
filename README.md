@@ -452,6 +452,8 @@ host.updates.keeps_previous = config.keep_previous;
 - The `SetupRelease` the pages hand to `install` has no download address in it. A game that installs from anything but the stored
   `Release` gets "This release has no download with a checksum for this build" at every yes.
 - The answer is not asked for a second time: the page Updates shows what the start found.
+- A program that is started from the kept folder (`previous version`, with the updater's list in it) does not ask at its start: a yes
+  would put the newer version into that folder. The game need not do anything for that, and the log has a line about it.
 - Where nothing is installed by itself (Linux, macOS) there is no question and no reason to wait. The game looks at `start_` while it
   runs and shows `pmenu::setup_update_notice(tag, version)` with `Menu::notice`.
 - A game that does this has to say so in its own README: that it asks GitHub once at each start, that it gives up after three seconds,

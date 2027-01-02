@@ -339,6 +339,20 @@ void SetStage(Progress* progress, const char* stage) {
   }
 }
 
+// The file of the running program. Empty where it is not looked up (macOS) or the system does not say.
+std::filesystem::path OwnProgram() {
+#if defined(_WIN32)
+  std::wstring mine(32768, L'\0');
+  mine.resize(GetModuleFileNameW(nullptr, mine.data(), DWORD(mine.size())));
+  return mine;
+#elif defined(__linux__)
+  std::error_code ec;
+  return std::filesystem::read_symlink("/proc/self/exe", ec);
+#else
+  return {};
+#endif
+}
+
 #ifdef _WIN32
 
 std::wstring Widen(const std::string& s) {
@@ -1134,11 +1148,7 @@ bool FetchReleaseList(const Config& config, std::string& body, long& status, std
 // and a system program must not load those in place of the system's.
 std::vector<std::string> SystemEnvironment() {
   std::vector<std::string> out;
-  std::error_code ec;
-  std::filesystem::path own;
-#ifdef __linux__
-  own = std::filesystem::read_symlink("/proc/self/exe", ec).parent_path();
-#endif
+  const std::filesystem::path own = OwnProgram().parent_path();
   const std::string key = "LD_LIBRARY_PATH=";
   for (char** e = environ; e != nullptr && *e != nullptr; ++e) {
     std::string entry(*e);
@@ -1814,6 +1824,19 @@ InstallResult RunInstall(const Config& config, const Release& release, const std
   return result;
 }
 
+// The running program is the kept one, started where it lies: its folder has that name, and the updater's list is in it. Both, so that no
+// ordinary install is ever taken for it.
+bool RunsFromKeptFolder() {
+  const std::filesystem::path folder = OwnProgram().parent_path(), name = folder.filename();
+#ifdef _WIN32
+  const bool named = CompareStringOrdinal(name.c_str(), -1, Widen(kPreviousFolder).c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+  const bool named = name == kPreviousFolder;
+#endif
+  std::error_code ec;
+  return named && std::filesystem::is_regular_file(folder / kPreviousList, ec);
+}
+
 }  // namespace
 
 int CompareVersions(const std::string& a, const std::string& b) {
@@ -1909,6 +1932,12 @@ StartCheck::StartCheck(const Config& config, StartOptions options) : state_(std:
   Hurry hurry;
   hurry.limit_ms = int(state_->options.limit.count());
   hurry.until = state_->until = std::chrono::steady_clock::now() + state_->options.limit;
+  if (RunsFromKeptFolder()) {  // a yes would install the newer version into that folder
+    state_->inbox->release.message = std::string("Could not check for updates: this program runs from the kept folder \"") + kPreviousFolder +
+                                     "\", so the check at start is left out";
+    state_->inbox->there = true;
+    return;
+  }
   const auto ask = [inbox = state_->inbox, config, hurry]() mutable {
     Release release;
     try {
@@ -2004,8 +2033,7 @@ bool Waiting(const std::filesystem::path& exe_dir) {
   }
 #ifdef _WIN32
   // The list can be gone again: another start of the program has finished the update meanwhile.
-  std::wstring mine(32768, L'\0');
-  mine.resize(GetModuleFileNameW(nullptr, mine.data(), DWORD(mine.size())));
+  const std::filesystem::path mine = OwnProgram();
   return !Exists(mine) || !RunsFromFile(mine);
 #else
   return false;
