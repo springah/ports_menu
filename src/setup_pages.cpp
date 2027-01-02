@@ -138,6 +138,8 @@ struct SetupPages::Impl {
   std::string status;
   bool choosing = false;                // the system's dialog is up
   bool sources_changed = true;
+  int cursor_row = -1;                  // the row whose button gets the cursor, because the one that had it is gone ...
+  bool cursor_owed = false;             // ... with the next picture; -1: no row has one
   fs::path playable_source;             // the game on the list that can be played where it is
 
   // The install. What the worker touches is in the Job and nowhere else; `done` is the last thing it sets, and the result is read
@@ -493,6 +495,7 @@ struct SetupPages::Impl {
     const bool entered = setup_input("##path", typed, sizeof typed, ImGuiInputTextFlags_EnterReturnsTrue);
     drawn("the path");
     ImGui::SameLine();
+    if (cursor_row < 0) setup_focus(cursor_owed);
     if (button(w.add) || entered) add_typed();
     ImGui::EndDisabled();
     ImGui::Spacing();
@@ -513,6 +516,7 @@ struct SetupPages::Impl {
       int gone = -1;
       for (int i = 0; i < (int)sources.size(); ++i) {
         ImGui::PushID(i);
+        if (i == cursor_row) setup_focus(cursor_owed);
         if (setup_list_row(sources[i].text, sources[i].automatic ? nullptr : remove.c_str())) gone = i;
         if (!sources[i].automatic) drawn(remove, gone == i);
         ImGui::PopID();
@@ -520,6 +524,11 @@ struct SetupPages::Impl {
       if (gone >= 0) {
         sources.erase(sources.begin() + gone);
         sources_changed = true;
+        // The next row's button has the place of this one, and the cursor with it. Without a next one it goes to the row before, or to
+        // "Add": left to itself it would go to the foot, where the first button is "Install" and another press would begin that.
+        cursor_row = std::min(gone, (int)sources.size() - 1);
+        while (cursor_row >= 0 && sources[cursor_row].automatic) --cursor_row;
+        cursor_owed = !sources.empty() && cursor_row != gone;
       }
     }
     ImGui::EndChild();

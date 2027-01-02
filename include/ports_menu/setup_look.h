@@ -124,7 +124,8 @@ void setup_line(const std::string& text, Tone tone = Tone::Normal);
 bool setup_input(const char* label, char* text, size_t size, ImGuiInputTextFlags flags = 0);
 
 // How high a list is that takes the rest of the page and leaves `below` pixels for what comes after it on the page (the sum of the
-// setup_text_height of these texts). Never lower than `least_lines` of text: the page then scrolls instead.
+// setup_text_height of these texts). Not lower than `least_lines` of text: the page then scrolls instead. Only where no more than a
+// line and a half is missing the list is lower by as much, down to one line, and the page does not scroll.
 float setup_list_height(float below, float least_lines = 2.5f);
 
 // A row of a list: a text on one line, "..." in its middle where it is too long, and a small button behind it, which is never pushed

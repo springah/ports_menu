@@ -493,6 +493,35 @@ static void test_text_page_scrolls() {
   CHECK(at() == 100.0f);
 }
 
+// A state without a foot between two that have one: the buttons are whole in the first picture of the next one, whether the page is
+// said to come up anew with each state or not. A page that never has a foot has all the room there is.
+static void test_state_without_foot() {
+  for (const ImVec2 display : {kDisplays[0], kDisplays[1], kDisplays[2], kDisplays[3]})
+    for (const TextSize size : kTextSizes)
+      for (const bool anew : {false, true}) {
+        bool seen = true;
+        const auto draw = [&](const char* title, bool with_foot, bool first) {
+          SetupLook look = look_for(display, size);
+          look.take_focus = first && anew;
+          SetupWindow window(title, look);
+          setup_text("A page.");
+          if (!with_foot) return;
+          setup_foot();
+          setup_button("Restart now");
+          seen = ImGui::GetCurrentWindow()->ClipRect.Contains(ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()));
+        };
+        for (int i = 0; i < 3; ++i) frame(display, [&] { draw("Footless", true, i == 0); });
+        for (int i = 0; i < 3; ++i) frame(display, [&] { draw("Footless", false, i == 0); });
+        for (int i = 0; i < 3; ++i) {
+          frame(display, [&] { draw("Footless", true, i == 0); });
+          CHECK(seen);
+        }
+        for (int i = 0; i < 4; ++i) frame(display, [&] { draw("Never", false, i == 0); });
+        const ImGuiWindow* const page = child_of("Never", "page");
+        CHECK(page && page->Size.y >= page->RootWindow->WorkRect.GetHeight() - page->FontRefSize);
+      }
+}
+
 // take_focus alone brings the window before another; a host's scale for all text counts for its size; a bar without an end moves.
 static void test_small_things() {
   const ImVec2 display = kDisplays[0];
@@ -836,6 +865,7 @@ int main() {
   test_focus();
   test_foot_that_changes();
   test_text_page_scrolls();
+  test_state_without_foot();
   test_small_things();
   test_buttons_in_sight();
   test_host_style_does_not_show();

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <set>
@@ -35,6 +36,7 @@ static std::string g_about;   // what is being looked at, for a failure
 
 static std::vector<ImFont*> g_fonts;
 static ImVec2 g_display = ImVec2(1280, 800);
+static TextSize g_size = TextSize::Normal;
 static std::string g_text;       // every text of the last picture, when it was asked for
 static std::set<std::string> g_seen_pages;
 
@@ -44,7 +46,7 @@ static void picture(const std::function<void(ImVec2, ImFont*)>& draw, bool text 
   io.DeltaTime = 1.0f / 60.0f;
   ImGui::NewFrame();
   if (text) ImGui::LogToBuffer();
-  draw(g_display, pick_font(g_fonts.data(), (int)g_fonts.size(), g_display, TextSize::Normal));
+  draw(g_display, pick_font(g_fonts.data(), (int)g_fonts.size(), g_display, g_size));
   if (text) {
     g_text = ImGui::GetCurrentContext()->LogBuffer.c_str();
     ImGui::LogFinish();
@@ -729,24 +731,26 @@ static void test_vanished_buttons() {
     run.frames(4);
     CHECK(cursor() != 0 && g.NavIdIsAlive);
     for (int i = 0; i < 4 && run.has("Remove"); ++i) {
-      if (run.stand.focus() == "Install") run.key(ImGuiKey_GamepadDpadUp);
+      CHECK(run.stand.focus() == "Remove");   // the next one
       run.key(ImGuiKey_GamepadFaceDown);
       run.frames(4);
       CHECK(cursor() != 0 && g.NavIdIsAlive);
     }
     CHECK(!run.has("Remove") && run.has("Install"));   // what the drop folder holds stays on the list
-    for (int i = 0; i < 2 && run.stand.focus() != "Install"; ++i) run.key(ImGuiKey_GamepadDpadDown);
-    CHECK(run.stand.focus() == "Install");
+    CHECK(run.stand.focus() == "Add");                 // never on "Install": another press must not begin it
+    run.key(ImGuiKey_GamepadFaceDown);
+    CHECK(run.stand.page() == "setup");
+    CHECK(run.to("Install"));
   }
-  {   // the last row first: the other one can be gone to afterwards
+  {   // the last row first: the cursor goes to the one before it, which can also be left and gone to again
     Run run({"first", "files"});
     run.key(ImGuiKey_UpArrow);
     run.key(ImGuiKey_Enter);
     run.key(ImGuiKey_DownArrow);
     run.key(ImGuiKey_Enter);
     run.frames(6);
-    CHECK(run.has("Remove") && run.stand.focus() == "Install");
-    run.key(ImGuiKey_UpArrow);
+    CHECK(run.has("Remove") && run.stand.focus() == "Remove" && cursor() != 0);
+    run.key(ImGuiKey_Escape);
     CHECK(run.stand.focus() == "the list");
     run.key(ImGuiKey_Enter);
     run.frames(6);
@@ -1100,6 +1104,85 @@ static void test_sizes() {
   g_about.clear();
 }
 
+// A state of the page Updates becomes another one: the buttons of the new one are there in its first picture, and whole.
+static void test_buttons_in_every_picture() {
+  struct Change {
+    std::vector<std::string> words, then;
+    const char* button;
+  };
+  const std::vector<Change> changes = {
+      {{"updates", "game"}, {"newer"}, "Download and install"},
+      {{"updates", "game"}, {"up-to-date"}, "Check again"},
+      {{"updates", "game"}, {"no-answer"}, "Check again"},
+      {{"updates", "game"}, {"no-download"}, "Open the release page"},
+      {{"updates", "game", "start"}, {"newer"}, "Download and install"},
+      {{"updates", "newer", "installs-update"}, {"update-fails"}, "Back"},
+      {{"updates", "newer", "installs-update"}, {"exchanging", "updated"}, "Restart now"}};
+  for (const ImVec2 display : {ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(3440, 1440), ImVec2(3840, 2160)})
+    for (const TextSize size : {TextSize::Normal, TextSize::Large})
+      for (const Change& change : changes) {
+        g_display = display;
+        g_size = size;
+        g_about = std::string(change.button) + " at " + std::to_string((int)display.x);
+        Run run(change.words);
+        run.frames(6);
+        for (const auto& word : change.then) {
+          run.say({word});
+          for (int i = 0; i < 6; ++i) {
+            run.frames(1);
+            if (word == "exchanging") continue;   // (it has no button)
+            CHECK(run.has(change.button) && run.stand.all_buttons_seen());
+            for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+              if (w->WasActive && std::strstr(w->Name, "##setup_pages")) CHECK(!w->Hidden);
+          }
+        }
+      }
+  g_display = ImVec2(1280, 800);
+  g_size = TextSize::Normal;
+  g_about.clear();
+}
+
+// The page Setup with more or fewer lines: where it is higher than its room, then by a line of text at least. For less than that the
+// list gives way, and there is no scroll bar.
+static void test_no_bar_for_a_sliver() {
+  int whole = 0, scrolls = 0;
+  for (const ImVec2 display : {ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(3440, 1440), ImVec2(3840, 2160)})
+    for (const TextSize size : {TextSize::Normal, TextSize::Large})
+      for (const std::vector<std::string>& why : std::vector<std::vector<std::string>>{
+               {"first"}, {"missing", "game"}, {"missing", "damaged-game"}, {"new-files", "game"}})
+        for (int lines = 0; lines < 16; ++lines) {
+          std::vector<std::string> words = why;
+          words.push_back("files");
+          if (lines & 1) words.push_back("in-place");
+          if (lines & 2) words.push_back("old-saves");
+          if (lines & 4) words.push_back("launcher");
+          g_display = display;
+          g_size = size;
+          g_about.clear();
+          for (const auto& word : words) g_about += word + " ";
+          g_about += (lines & 8 ? "and a status at " : "at ") + std::to_string((int)display.x) + (size == TextSize::Large ? ", large" : "");
+          Run run(words);
+          if (lines & 8) run.say({"add-nothing"});
+          run.frames(4);
+          const std::string page = std::string(SetupStand::kTitle) + "##setup_pages/page_";
+          for (const ImGuiWindow* w : ImGui::GetCurrentContext()->Windows) {
+            if (!w->WasActive || std::strncmp(w->Name, page.c_str(), page.size()) != 0) continue;
+            if (std::strstr(w->Name, "##sources")) {
+              CHECK(w->InnerRect.GetHeight() >= w->FontRefSize + 2.0f * w->WindowPadding.y);   // a row can be read
+              continue;
+            }
+            const float over = w->ScrollMax.y;
+            CHECK(over == 0.0f || over >= w->FontRefSize);
+            if (over > 0.0f && over < w->FontRefSize) std::printf("     %.0f px\n", over);
+            ++(over > 0.0f ? scrolls : whole);
+          }
+        }
+  CHECK(whole > 0 && scrolls > 0 && whole + scrolls == 4 * 2 * 4 * 16);
+  g_display = ImVec2(1280, 800);
+  g_size = TextSize::Normal;
+  g_about.clear();
+}
+
 int main(int, char** argv) {
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
@@ -1121,6 +1204,8 @@ int main(int, char** argv) {
   test_question();
   test_ending();
   test_vanished_buttons();
+  test_buttons_in_every_picture();
+  test_no_bar_for_a_sliver();
   test_choosing_and_typing();
   test_worker();
   test_bare_host(argv[0]);
