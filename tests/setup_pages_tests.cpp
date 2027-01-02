@@ -159,7 +159,7 @@ static const std::vector<State> kStates = {
     {"updates, cancelled", {"updates", "game", "newer", "installs-update"}, {"!press"}, "updates", "Back", "Cancelled; nothing was changed"},
     {"updates, the new one does not start", {"updates", "game", "newer", "installs-update", "restarts", "restart-fails"}, {"updated"}, "updates", "Back", "could not be started"},
     {"question", {"for-update", "newer"}, {}, "updates", "Not now", "This is v0.1. Update now? The game restarts when it is done. Your game files, saved games and standin.ini are not touched."},
-    {"question, the version before is kept", {"for-update", "newer", "keeps-previous"}, {}, "updates", "Not now", "This version is kept, so you can go back to it."},
+    {"question, the version before is kept", {"for-update", "newer", "keeps-previous"}, {}, "updates", "Not now", "This version's files are then put in a folder named previous version beside the program, if that can be done."},
     {"question, nowhere to write it down", {"for-update", "newer", "cannot-skip"}, {}, "updates", "Not now", "v0.2 is out"},
     {"question, over the first run", {"first", "start", "newer"}, {}, "updates", "Not now", "v0.2 is out"},
     {"question, yes", {"for-update", "newer", "says-yes"}, {}, "updates", "Cancel", "Downloading v0.2..."},
@@ -453,6 +453,7 @@ static void test_question() {
     {   // no, and straight into the game
       Run run({"for-update", "newer"});
       CHECK(run.stand.focus() == "Not now" && run.stand.items().size() == 3);
+      CHECK(!run.shows("previous version") && !run.shows("This version"));   // a host that does not keep it: no word of the old one
       press(run, how, "Not now");
       CHECK(run.stand.page() == "finished" && run.logged(plays) && !run.logged("skip") && !run.logged("installs"));
     }

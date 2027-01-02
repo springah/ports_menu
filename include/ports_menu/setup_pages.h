@@ -144,7 +144,9 @@ struct SetupWords {
   std::string question_title = "{tag} is out";
   std::string question =
       "This is v{version}. Update now? The game restarts when it is done. Your game files, saved games and {settings} are not touched.";
-  std::string question_kept = "This version is kept, so you can go back to it.";   // where SetupUpdates::keeps_previous is true
+  // Only where SetupUpdates::keeps_previous is true. It must not promise more: whether it can be done shows at the new version's first start.
+  std::string question_kept =
+      "This version's files are then put in a folder named previous version beside the program, if that can be done.";
   std::string yes_update = "Yes, update";
   std::string not_now = "Not now";
   std::string skip_version = "Skip this version";

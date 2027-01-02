@@ -400,6 +400,8 @@ host.updates.keeps_previous = config.keep_previous;
 ```
 
 - The window then opens on the question "Yes, update", "Not now", "Skip this version". After a yes the new version starts by itself.
+  With `keeps_previous` it also says "This version's files are then put in a folder named previous version beside the program, if that
+  can be done."; without it, nothing about the old version.
 - The answer is not asked for a second time: the page Updates shows what the start found.
 - Where nothing is installed by itself (Linux, macOS) there is no question and no reason to wait. The game looks at `start_` while it
   runs and shows `pmenu::setup_update_notice(tag, version)` with `Menu::notice`.
