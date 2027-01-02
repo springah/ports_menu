@@ -2,6 +2,7 @@
 #include "ports_menu_rexglue/setup_dialog.h"
 
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "imgui.h"
@@ -63,7 +64,8 @@ struct SetupFrames::State {
       *up = dialog;
       return;
     }
-    if (h.log) h.log("the set-up window could not be shown; starting without it");
+    if (h.log)   // (what comes next is the game's to say: gave_up)
+      h.log("no picture could be shown after " + std::to_string(failed) + " tries; the set-up window is given up and the game decides how to go on");
     const auto tell = std::move(gave_up);
     owner->Stop();
     if (tell) tell(std::move(h));

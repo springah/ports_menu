@@ -168,7 +168,8 @@ static void test_gives_up() {
     CHECK(game.asked == kMost - 1 && game.events.empty() && game.frames->IsRunning());
     game.turns(1);
     CHECK((game.events == Events{"gave up on A game", "play \"\""}) && !game.frames->IsRunning());
-    CHECK(game.logged("could not be shown") == 1 && game.let_go());
+    CHECK(game.logged("no picture could be shown after 300 tries; the set-up window is given up and the game decides how to go on") == 1);
+    CHECK(game.logged("starting") == 0 && game.let_go());   // what comes next is the game's to say
     game.turns(kMost * 2);
     CHECK((game.events == Events{"gave up on A game", "play \"\"", "the game starts"}) && game.asked == kMost + 1);   // (one is the game's own)
     CHECK(game.dialogs == 0 && SetupDialog::Current() == nullptr && game.frames->pages() == nullptr);
