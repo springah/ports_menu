@@ -191,7 +191,8 @@ static void test_buttons_in_sight() {
       const ImGuiWindow *const w = ImGui::FindWindowByName(name), *const page = child_of(name, "page"), *const foot = child_of(name, "foot");
       CHECK(w && page && foot);
       if (!w || !page || !foot) return;
-      CHECK(foot->ScrollMax.y == 0.0f && page->ScrollMax.x == 0.0f && w->ScrollMax.y == 0.0f);
+      // (sideways under a pixel: ImGui rounds the width of a wrapped text up, and the page's room need not be a whole number)
+      CHECK(foot->ScrollMax.y == 0.0f && page->ScrollMax.x < 1.0f && w->ScrollMax.y == 0.0f);
       CHECK(foot->Rect().Max.y <= w->Rect().Max.y && page->Rect().Max.y <= foot->Pos.y);
       CHECK(page->Scroll.y == 0.0f);   // a page comes up at its top
       // the first picture of a page with one row of buttons is right at once, also when the window or the text was another size
