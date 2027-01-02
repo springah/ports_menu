@@ -282,7 +282,7 @@ bool StandInNamed() {
 }
 
 constexpr const char* kBadStandIn = "RECOMP_UPDATE_TEST_URL is not http://127.0.0.1:<port>";
-constexpr const char* kDeadStandIn = "http://no-such-name:1";  // a stand-in whose name is never found (self_update.h)
+constexpr const char* kNoNameStandIn = "http://127.0.0.1:0";  // see NameNotFound
 
 // The local test server's base (http://127.0.0.1:<port>, nothing else), else "": the real service, unless StandInNamed.
 std::string TestBase() {
@@ -299,10 +299,6 @@ std::string TestBase() {
   }
 #endif
   const std::string text(value);
-  if (text == kDeadStandIn) {  // 254 letters, one more than a name may have: the system says no by itself and asks no server
-    const std::string part(63, 'x');
-    return "http://" + part + "." + part + "." + part + "." + part.substr(1) + ":1";
-  }
   const std::string prefix = "http://127.0.0.1:";
   if (text.rfind(prefix, 0) != 0 || text.size() == prefix.size() || text.size() > prefix.size() + 5) {
     return {};
@@ -314,6 +310,11 @@ std::string TestBase() {
   }
   return text;
 }
+
+// For the tests: with this stand-in the request answers as if the name of the service had not been found, and nothing is asked at all. It is
+// an imitation because a real one could leave the machine: whatever the name, a system may hand it on to a name server. What comes
+// after the failure is the real code. (The address is this machine's and no server can have that port.)
+bool NameNotFound() { return TestBase() == kNoNameStandIn; }
 
 std::string ApiUrl(const Config& config, int listed) {
   const std::string test = TestBase();
@@ -426,9 +427,10 @@ bool HttpGet(const std::string& url, const std::string& user_agent, const wchar_
   }
   std::wstring headers = L"Accept: ";
   headers += accept;
-  if (!WinHttpSendRequest(request.h, headers.c_str(), DWORD(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
+  const bool no_name = NameNotFound();
+  if (no_name || !WinHttpSendRequest(request.h, headers.c_str(), DWORD(-1L), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
       !WinHttpReceiveResponse(request.h, nullptr)) {
-    const DWORD e = GetLastError();
+    const DWORD e = no_name ? DWORD(ERROR_WINHTTP_NAME_NOT_RESOLVED) : GetLastError();
     error = e == ERROR_WINHTTP_TIMEOUT             ? "no answer from " + host + " (timed out)"
             : e == ERROR_WINHTTP_NAME_NOT_RESOLVED ? "cannot reach " + host + " (offline?)"
             : e == ERROR_WINHTTP_CANNOT_CONNECT    ? "cannot connect to " + host
@@ -1318,7 +1320,13 @@ bool FetchReleaseList(const Config& config, std::string& body, long& status, std
       url,
   };
   std::string output;
-  const ChildResult child = RunSystemProgram(arguments, &output, kListLimit + 16, std::chrono::seconds(hurry ? limit_s + 1 : 20));
+  ChildResult child;
+  if (NameNotFound()) {
+    child.started = true;
+    child.exit_code = 6;  // curl's "could not resolve host"
+  } else {
+    child = RunSystemProgram(arguments, &output, kListLimit + 16, std::chrono::seconds(hurry ? limit_s + 1 : 20));
+  }
   if (!child.started) {
     error = "this system has no curl program to ask GitHub with";
     return false;

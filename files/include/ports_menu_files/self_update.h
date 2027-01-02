@@ -70,9 +70,9 @@
  *
  * Testing without a network: set the environment variable RECOMP_UPDATE_TEST_URL to http://127.0.0.1:<port> and
  * serve /repos/<owner>/<repo>/releases plus the assets from there. No other host is accepted: with any other value the check
- * answers with an error and asks nobody. (One value more is taken, http://no-such-name:1, for a name that is not found: the
- * name that is really asked for is longer than names may be, so the system refuses it by itself and asks nobody either.) OpenInBrowser opens nothing and answers false while the variable is set. Only with a
- * right value (HasStandIn)
+ * answers with an error and asks nobody. With port 0 nobody is asked either, and the request
+ * answers as it does when the name of the service is not found: an imitation, so that no test sends a name to a name server.
+ * OpenInBrowser opens nothing and answers false while the variable is set. Only with a right value (HasStandIn)
  * RECOMP_UPDATE_TEST_SWAP is looked at too, one or several of these with commas between: "wait:<ms>" waits before the install
  * begins; "hold:<ms>" stops for that long half-way through the swap; "die:<n>" ends the process on the spot after n steps (two
  * for every replaced file: the old one aside, the new one in); "nolink" does without second names, as on exFAT; "copy" copies

@@ -541,15 +541,19 @@ static void start_check() {
     CHECK(ask("1.0.0", 15000).Wait() == Found::kNothing && lines.size() == 1);  // Windows may take 2 s to say no
     CHECK_HAS(lines.front(), "update check at start: cannot connect to ");
   }
-  g_case = "a name that is not found";
+  g_case = "a name that is not found (imitated: no name is looked up, on any system)";
   {
-    set_env(kUrl, "http://no-such-name:1");
+    set_env(kUrl, "http://127.0.0.1:0");
     const auto from = Clock::now();
     CHECK(ask().Wait() == Found::kNothing && lines.size() == 1);
     std::printf("  not found after %d ms: %s\n", ms_since(from), lines.front().c_str());
-    CHECK_HAS(lines.front(), "update check at start: cannot reach ");
-    CHECK_HAS(lines.front(), " (offline?)");
-    CHECK_HAS(check().message, "Could not check for updates: cannot reach ");
+#ifdef _WIN32
+    const std::string whom = "127.0.0.1";
+#else
+    const std::string whom = "the test server";
+#endif
+    CHECK(said("cannot reach " + whom + " (offline?)"));
+    CHECK(check().message == "Could not check for updates: cannot reach " + whom + " (offline?)");
   }
   set_env(kUrl, base);
   g_case = "one that asks nobody";
