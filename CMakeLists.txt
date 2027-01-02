@@ -175,7 +175,7 @@ if(PMENU_BUILD_TESTHOST)
     add_test(NAME files COMMAND pmenu_files_tests "${CMAKE_BINARY_DIR}")
     set(updater_groups versions check start_check)
     if(WIN32)
-      list(APPEND updater_groups download exchange cut_short running)
+      list(APPEND updater_groups download exchange cut_short keep_previous running)
     else()
       list(APPEND updater_groups not_here)   # nothing is installed there
     endif()

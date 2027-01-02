@@ -6,7 +6,7 @@
 // program that updates itself while it runs. No window is opened and no message box shown.
 //
 // Usage: pmenu_updater_tests <group> <folder>; it works in a new folder inside that one and removes it.
-// (child-install, child-start and as-game are for the processes the tests start themselves.)
+// (child-install, child-start, child-keep, child-start-check and as-game are for the processes the tests start themselves.)
 #include "local_server.h"
 #include "made_up_zip.h"
 #include "ports_menu_files/self_update.h"
@@ -721,6 +721,7 @@ struct Install {
   fs::path dir;
   LocalServer& server;
   Config config = config_of("1.0.0");
+  bool keeps = false;  // the started program asks for Config::keep_previous
 
   Install(const fs::path& work, LocalServer& s, const std::string& name) : dir(work / "game"), server(s) {
     g_case = name;
@@ -767,7 +768,8 @@ struct Install {
   // The next start of the program, as it calls the updater: of the version that is in the program's place.
   Recovery start(const std::string& version) {
     set_env(kSwap, "");
-    const Config c = config_of(version);
+    Config c = config_of(version);
+    c.keep_previous = keeps;
     const Recovery found = FinishInterrupted(c, dir);
     if (found.next == Recovery::Next::kGoOn) {
       CHECK(CleanUp(c, dir).empty());
@@ -1251,6 +1253,235 @@ static void cut_short(const fs::path& work) {
   }
 }
 
+// ---- the version before, kept in a folder of its own (Config::keep_previous)
+
+static const std::string kPrevious = "previous version/";
+
+// What is in that folder, and everything else.
+static std::pair<Folder, Folder> apart(const fs::path& dir) {
+  Folder in, out;
+  for (const auto& [name, data] : look(dir)) {
+    if (name.rfind(kPrevious, 0) == 0) {
+      in[name.substr(kPrevious.size())] = data;
+    } else {
+      out[name] = data;
+    }
+  }
+  return {in, out};
+}
+
+// The folder holds this version and its list, and nothing more; beside it is all of the other one with the player's files as they were.
+static bool kept_is(const fs::path& dir, const std::string& previous, const std::string& now) {
+  auto [in, out] = apart(dir);
+  const std::string list = in["_update_previous.txt"];
+  in.erase("_update_previous.txt");
+  Folder wanted = version_files(now);
+  wanted.insert(players_files().begin(), players_files().end());
+  for (const auto& [name, data] : in) {
+    if (!has(version_files(previous), name, data)) {
+      std::printf("  [%s] not of the %s version: %s\n", g_case.c_str(), previous.c_str(), name.c_str());
+    }
+  }
+  for (const auto& [name, data] : out) {
+    if (!has(wanted, name, data)) {
+      std::printf("  [%s] beside the folder, not as in the %s version: %s\n", g_case.c_str(), now.c_str(), name.c_str());
+    }
+  }
+  return in == version_files(previous) && out == wanted && list.size() > 5 && list.substr(list.size() - 5) == "\nend\n";
+}
+
+// As if an update from a version before the old one had left its backup: with a file that no later version has.
+static Folder earlier_backup(const fs::path& dir) {
+  Folder files;
+  std::string list = "v 0.9.0 v1.0.0\n";
+  for (const std::string name : {"RUN.txt", "docs/gone.txt", "part_gone.dll", "game.exe"}) {
+    const std::string data = content(name, "zero"), fresh = content(name, "old");
+    files[name] = data;
+    list += "r " + name + "\nh " + std::to_string(fresh.size()) + " " + sha256(fresh) + " " + name + "\no " + std::to_string(data.size()) + " " +
+            sha256(data) + " " + name + "\n";
+  }
+  files["_update_previous.txt"] = list + "end\n";
+  for (const auto& [name, data] : files) {
+    write(dir / (kPrevious + name), data);
+  }
+  return files;
+}
+
+static void keep_previous(const fs::path& work) {
+  LocalServer server;
+  set_env(kUrl, server.url());
+  const std::string whole_log = "the update to v9.9.9 is whole: 4 program file(s) checked, finished";
+  const std::string kept_log = whole_log + "; v1.0.0 is kept in \"previous version\"";
+  for (const char* how : {"", "nolink"}) {
+    Install it(work, server, std::string("kept, and by the next update replaced ") + how);
+    it.keeps = true;
+    CHECK(it.install(how).ok && !fs::exists(it.dir / kPrevious));  // not before the new version has been found whole
+    const std::string swap_list = read(it.dir / "_update_swap.txt");
+    CHECK(it.start("9.9.9").log == kept_log);
+    CHECK(kept_is(it.dir, "old", "new") && !Waiting(it.dir));
+    CHECK(read(it.dir / kPrevious / "_update_previous.txt") == swap_list);  // the versions, the checksums, and what is new since
+    CHECK(it.start("9.9.9").log.empty() && kept_is(it.dir, "old", "new"));
+
+    // The next update, from the new version to one after it.
+    std::vector<std::pair<std::string, std::string>> files;
+    for (const auto& [name, data] : version_files("next")) {
+      files.push_back({"bundle/" + name, data});
+    }
+    const std::string zip = MakeZip(files), tag = "v10.0.0";
+    server.clear();
+    server.set(kList, text("[" + release_json(server.url(), tag, {file_name(tag), file_name(tag) + ".sha256"}) + "]"));
+    server.set(asset_path(tag, file_name(tag)), text(zip));
+    server.set(asset_path(tag, file_name(tag) + ".sha256"), text(sha256(zip)));
+    it.config = config_of("9.9.9");
+    CHECK(it.install(how).ok);
+    CHECK(has(apart(it.dir).first, "game.exe", content("game.exe", "old")));  // still the one from before
+    CHECK_HAS(it.start("10.0.0").log, "the update to v10.0.0 is whole: 4 program file(s) checked, finished; v9.9.9 is kept in");
+    CHECK(kept_is(it.dir, "new", "next"));  // one, and not two
+    it.fresh();
+  }
+  {
+    Install it(work, server, "the switch is off: no folder, and one that is there is left alone");
+    CHECK(it.install().ok && it.start("9.9.9").log == whole_log && whole(it.dir, "new"));
+    it.fresh();
+    const Folder before = earlier_backup(it.dir);
+    CHECK(it.install().ok && it.start("9.9.9").log == whole_log && apart(it.dir).first == before);
+  }
+  {
+    Install it(work, server, "write-protected files, here and in the one from before");
+    it.keeps = true;
+    earlier_backup(it.dir);
+    for (const std::string name : {"RUN.txt", "part_a.dll", "game.exe", "previous version/game.exe", "previous version/part_gone.dll"}) {
+      SetFileAttributesW((it.dir / name).c_str(), FILE_ATTRIBUTE_READONLY);
+    }
+    CHECK(it.install().ok && it.start("9.9.9").log == kept_log && kept_is(it.dir, "old", "new"));
+  }
+  {
+    Install it(work, server, "a text that the player has removed meanwhile, and one he has written anew");
+    it.keeps = true;
+    CHECK(it.install().ok);
+    fs::remove(it.dir / "RUN.txt.old");
+    write(it.dir / "docs/notes.txt", "mine");
+    CHECK(it.start("9.9.9").log == kept_log);
+    const auto [in, out] = apart(it.dir);
+    CHECK(!in.count("RUN.txt") && in.size() == 5 && has(in, "docs/notes.txt", content("docs/notes.txt", "old")) && has(out, "docs/notes.txt", "mine"));
+  }
+
+  // An exchange that fails or is cut off, with a backup there: that one is neither used nor touched.
+  {
+    Install it(work, server, "an update that is undone at once");
+    it.keeps = true;
+    const Folder before = earlier_backup(it.dir);
+    Held other(it.dir / "part_b.dll");
+    CHECK(!it.install().ok && apart(it.dir).first == before);
+    other.let_go();
+  }
+  for (int n = 1; n <= kSteps; ++n) {
+    Install it(work, server, "with a backup there the process dies after step " + std::to_string(n));
+    it.keeps = true;
+    const Folder before = earlier_backup(it.dir);
+    it.die_at(n);
+    CHECK(apart(it.dir).first == before);
+    CHECK(it.start(n == kSteps ? "9.9.9" : "1.0.0").next == Recovery::Next::kGoOn);
+    if (n == kSteps) {
+      CHECK(kept_is(it.dir, "old", "new"));
+    } else {
+      CHECK(apart(it.dir).first == before);
+      fs::remove_all(it.dir / kPrevious);
+      CHECK(whole(it.dir, "old"));
+    }
+  }
+
+  // The start that moves the old files is cut off itself.
+  for (int n = 1; n <= 5; ++n) {
+    for (const bool earlier : {false, true}) {
+      Install it(work, server, "the process dies after " + std::to_string(n) + " old file(s) went into the folder" + (earlier ? ", one was there" : ""));
+      it.keeps = true;
+      if (earlier) {
+        earlier_backup(it.dir);
+      }
+      CHECK(it.install().ok);
+      CHECK(it.ended(it.spawn("child-keep", "keep:" + std::to_string(n))) == 79);
+      CHECK(Waiting(it.dir) && apart(it.dir).first.size() == size_t(n) + 1);
+      CHECK(it.start("9.9.9").log == kept_log);
+      CHECK(kept_is(it.dir, "old", "new") && !Waiting(it.dir));
+    }
+  }
+  {
+    Install it(work, server, "cut off before the first file, with the folder's list torn");
+    it.keeps = true;
+    CHECK(it.install().ok);
+    write(it.dir / kPrevious / "_update_previous.txt", read(it.dir / "_update_swap.txt").substr(0, 300));
+    CHECK(it.start("9.9.9").log == kept_log && kept_is(it.dir, "old", "new"));
+  }
+  {
+    Install it(work, server, "cut off there, and then a new file is damaged: the folder is not taken for the old files");
+    it.keeps = true;
+    CHECK(it.install().ok);
+    CHECK(it.ended(it.spawn("child-keep", "keep:5")) == 79);
+    write(it.dir / "part_a.dll", "torn");
+    const Folder before = look(it.dir);
+    const Recovery next = it.start("9.9.9");
+    CHECK(next.next == Recovery::Next::kStop);
+    CHECK_HAS(next.log, "part_a.dll is there neither whole and new nor whole and old");
+    CHECK(look(it.dir) == before);
+  }
+
+  // It cannot be kept: the update is done all the same, and the old files go as without it.
+  for (const char* in_its_place : {"something", ""}) {
+    Install it(work, server, std::string("a file has the folder's name") + (*in_its_place ? "" : ", an empty one"));
+    it.keeps = true;
+    write(it.dir / "previous version", in_its_place);
+    CHECK(it.install().ok);
+    const Recovery next = it.start("9.9.9");
+    CHECK(next.next == Recovery::Next::kGoOn);
+    CHECK(next.log == whole_log + "; the version before could not be kept in \"previous version\" (something else has that name)");
+    CHECK(fs::is_regular_file(it.dir / "previous version") && read(it.dir / "previous version") == in_its_place && !Waiting(it.dir));
+    fs::remove(it.dir / "previous version");
+    CHECK(whole(it.dir, "new"));
+  }
+  {
+    Install it(work, server, "a folder of that name that is the player's own");
+    it.keeps = true;
+    write(it.dir / kPrevious / "photo.jpg", "his");
+    CHECK(it.install().ok);
+    CHECK_HAS(it.start("9.9.9").log, "(something else has that name)");
+    CHECK((apart(it.dir).first == Folder{{"photo.jpg", "his"}}) && left_over(look(it.dir)).empty());
+  }
+  {
+    Install it(work, server, "a file the player has put beside the one from before stays");
+    it.keeps = true;
+    earlier_backup(it.dir);
+    write(it.dir / kPrevious / "docs/mine.txt", "his");
+    CHECK(it.install().ok && it.start("9.9.9").log == kept_log);
+    Folder in = apart(it.dir).first;
+    CHECK(has(in, "docs/mine.txt", "his") && in.size() == 7 && !in.count("docs/gone.txt") && !in.count("part_gone.dll"));
+  }
+  {
+    Install it(work, server, "the one from before is in use: it stays whole");
+    it.keeps = true;
+    const Folder before = earlier_backup(it.dir);
+    CHECK(it.install().ok);
+    Held other(it.dir / kPrevious / "game.exe");
+    CHECK_HAS(it.start("9.9.9").log, "could not be kept in \"previous version\" (the one from the update before it is in use: is another program using it?)");
+    other.let_go();
+    CHECK(apart(it.dir).first == before && left_over(look(it.dir)).empty() && !Waiting(it.dir));
+  }
+  {
+    Install it(work, server, "an old file is held when it is to be moved");
+    it.keeps = true;
+    earlier_backup(it.dir);
+    CHECK(it.install().ok);
+    Held other(it.dir / "part_b.dll.old");
+    const Recovery next = it.start("9.9.9");
+    CHECK(next.next == Recovery::Next::kGoOn);
+    CHECK_HAS(next.log, "could not be kept in \"previous version\" (part_b.dll: is another program using it?)");
+    CHECK(!fs::exists(it.dir / "previous version") && !Waiting(it.dir));  // no half a version
+    CHECK(left_over(look(it.dir)) == std::vector<std::string>({"_update_old.txt", "part_b.dll.old"}));
+    other.let_go();
+    CHECK(it.start("9.9.9").log.empty() && whole(it.dir, "new"));
+  }
+}
+
 // ---- a program that replaces its own file while it runs
 
 // Copies of this test program, told apart by what is behind their end.
@@ -1361,6 +1592,23 @@ static void running(const fs::path& work) {
   CHECK(left_over(look(it.dir)) == std::vector<std::string>({"_update_old.txt", "game.exe.old", "part_a.dll.old"}));
   CHECK(run_program(it.dir, L"") == 0);
   CHECK(look(it.dir) == new_files);
+
+  // The same with the version before kept: a program that still runs cannot be removed, but it can be moved.
+  g_case = "the old program still runs when it is moved into \"previous version\"";
+  std::printf("-- %s\n", g_case.c_str());
+  CHECK(wait_for([&] { return DeleteFileW((it.dir / "game.exe").c_str()) != 0; }));
+  for (const auto& [name, data] : old_files) {
+    write(it.dir / name, data);
+  }
+  fs::remove(it.dir / "part_new.dll");
+  fs::remove(log);
+  set_env("PMENU_UPDATER_TEST_KEEP", "1");
+  CHECK(run_program(it.dir, L" --update --other-start") == 0);
+  set_env("PMENU_UPDATER_TEST_KEEP", "");
+  CHECK_HAS(read(log), "checked, finished; v1.0.0 is kept in \"previous version\"\n9.9.9 ends\n1.0.0 the other start: 0, the list is there: 0, waiting: 1\n");
+  auto [in, out] = apart(it.dir);
+  in.erase("_update_previous.txt");
+  CHECK(in == old_files && out == new_files);
   set_env(kSwap, "");
   fs::remove(log);
 }
@@ -1385,7 +1633,9 @@ static int as_game(int argc, wchar_t** argv) {
     Sleep(300);  // after the old one's last line
   }
   say("starts " + arguments);
-  const Config config = config_of(version);
+  Config config = config_of(version);
+  const char* const keep = std::getenv("PMENU_UPDATER_TEST_KEEP");
+  config.keep_previous = keep != nullptr && *keep != '\0';
   const Recovery found = FinishInterrupted(config, dir);
   say("found: " + std::to_string(int(found.next)) + " " + found.log);
   if (found.next != Recovery::Next::kGoOn) {
@@ -1445,6 +1695,8 @@ static int run(const std::string& group, const fs::path& folder) {
     exchange(work);
   } else if (group == "cut_short") {
     cut_short(work);
+  } else if (group == "keep_previous") {
+    keep_previous(work);
   } else if (group == "running") {
     running(work);
 #else
@@ -1479,6 +1731,11 @@ int main() {
   if (what == L"child-install" && argc == 3) {
     const Config config = config_of("1.0.0");
     return DownloadAndInstall(config, Check(config).get(), argv[2], nullptr).get().ok ? 0 : 1;
+  }
+  if (what == L"child-keep" && argc == 3) {
+    Config config = config_of("9.9.9");
+    config.keep_previous = true;
+    return FinishInterrupted(config, argv[2]).next == Recovery::Next::kGoOn ? 0 : 1;
   }
   if (what == L"child-start" && argc == 3) {
     return FinishInterrupted(config_of("1.0.0"), argv[2]).next == Recovery::Next::kGoOn ? 0 : 1;

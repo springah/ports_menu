@@ -967,6 +967,90 @@ bool TakeBack(const Config& config, const std::filesystem::path& exe_dir) {
   return Patiently([&list] { return RemoveFile(list); });
 }
 
+// The old files of an update that is over, and whole, into "previous version" in place of being removed (self_update.h). `log` gets a few
+// words on it. Called before the old files go and before the swap's list goes: what it leaves beside the program is removed as ever, and
+// one that was cut off is called again by the next start. It touches nothing but those old files and that folder.
+void KeepPrevious(const std::filesystem::path& exe_dir, const SwapRecord& record, std::string& log) {
+  namespace fs = std::filesystem;
+  const fs::path folder = exe_dir / kPreviousFolder, list = folder / kPreviousList;
+  const std::string text = SwapRecordText(record), name = std::string("\"") + kPreviousFolder + "\"";
+  const auto kept = [&folder](const SwapFile& f) { return folder / fs::path(Widen(f.name)); };
+  const auto remove_empty = [](const fs::path& path) {
+    std::error_code ec;
+    return fs::is_directory(path, ec) && fs::is_empty(path, ec) && !ec && fs::remove(path, ec);
+  };
+  // Removes what a list names, the program first (the likeliest to be held), its empty folders and, when all of that is gone, the list.
+  const auto clear = [&](const SwapRecord& of) {
+    for (auto f = of.files.rbegin(); f != of.files.rend(); ++f) {
+      if (!f->replaces) {
+        continue;
+      }
+      const fs::path path = kept(*f);
+      if (!Patiently([&path] { return RemoveFile(path); })) {
+        return false;
+      }
+      for (fs::path up = path.parent_path(); up != folder && remove_empty(up);) {  // one that holds something else stays
+        up = up.parent_path();
+      }
+    }
+    return Patiently([&list] { return RemoveFile(list); });
+  };
+  const auto could_not = [&log, &name](const std::string& why) {
+    log = "; the version before could not be kept in " + name + " (" + why + ")";
+  };
+  const SwapRecord there = ReadSwapRecord(list);
+  std::error_code ec;
+  // A file, or a folder with things in it that no update has put there?
+  if (!there.there && Exists(folder) && (!fs::is_directory(folder, ec) || !fs::is_empty(folder, ec))) {
+    could_not("something else has that name");
+    return;
+  }
+  if (!there.whole || SwapRecordText(there) != text) {  // not this update's own, begun by a start that was cut off
+    if (there.there && !clear(there)) {
+      could_not("the one from the update before it is in use: " + Reason());
+      return;
+    }
+    fs::create_directories(folder, ec);
+    if (ec) {
+      t_reason = DWORD(ec.value());
+    }
+    if (ec || !WriteFlushed(list, text)) {
+      could_not(Reason());
+      RemoveFile(list);
+      remove_empty(folder);
+      return;
+    }
+  }
+  const int die_after = TestNumber(TestSwap(), "keep:");
+  int moves = 0;
+  for (const SwapFile& f : record.files) {
+    if (!f.replaces) {
+      continue;
+    }
+    const fs::path aside = WithSuffix(exe_dir / fs::path(Widen(f.name)), kOldSuffix), to = kept(f);
+    if (!Exists(aside)) {
+      if (Exists(to) || !IsProgramFile(f.name)) {
+        continue;  // moved by a start before this one; or a text that somebody has removed
+      }
+      t_reason = ERROR_FILE_NOT_FOUND;
+    } else {
+      fs::create_directories(to.parent_path(), ec);
+      Writable(to);
+      if (Patiently([&aside, &to] { return MoveOver(aside, to); })) {
+        if (++moves == die_after) {
+          TerminateProcess(GetCurrentProcess(), 79);
+        }
+        continue;
+      }
+    }
+    could_not(f.name + ": " + Reason());
+    clear(record);  // no half a version
+    remove_empty(folder);
+    return;
+  }
+  log = "; v" + Number(record.old_version) + " is kept in " + name;
+}
+
 // As CommandLineToArgvW, and so every program's start, takes it apart again.
 std::wstring QuotedArgument(const std::wstring& argument) {
   if (!argument.empty() && argument.find_first_of(L" \t\"") == std::wstring::npos) {
@@ -2135,7 +2219,11 @@ Recovery FinishInterrupted(const Config& config, const std::filesystem::path& ex
   };
   // Removes the old files; those still in use go onto the list for CleanUp. Then the swap's list: from there on it is over.
   // `new_stays`: the new version is whole; a text of it that is gone was removed by the player, and its old file goes too.
+  std::string previous;  // what became of them with Config::keep_previous, for the log
   const auto over = [&](bool new_stays) {
+    if (new_stays && config.keep_previous) {
+      KeepPrevious(exe_dir, record, previous);
+    }
     std::string still_there;
     const ULONGLONG until = GetTickCount64() + 1500;  // for all of them: after "Restart" the old program may be on its way out
     for (const SwapFile& f : record.files) {
@@ -2227,6 +2315,7 @@ Recovery FinishInterrupted(const Config& config, const std::filesystem::path& ex
     const bool done = over(true);
     result.log = "the update to " + record.new_tag + " is whole: " + std::to_string(checked) + " program file(s) checked, finished" +
                  (done ? "" : " (its list could not be removed; the next start does this again)");
+    result.log += previous;
     return result;
   }
 

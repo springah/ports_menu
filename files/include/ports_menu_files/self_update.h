@@ -28,6 +28,13 @@
  *             version: all new and right, so the old files go; or all old, put back. When it can do neither, the
  *             caller must not go on (Recovery). Nothing whose only copy it is gets deleted. Only the .exe and .dll
  *             files decide; texts beside them are the player's to change or remove.
+ *   (previous)  with Config::keep_previous: where the old files would go, once the new version is whole, they are moved into the folder
+ *             "previous version" beside the program instead, under their own names and with the exchange's list (kPreviousList). One
+ *             version, never two: what an earlier update left there goes first. Only what the update replaced is in it, never game
+ *             files, saves or Config::keep. Cut off on the way, the next start goes on with it, because the exchange's own list is
+ *             removed last, as ever. When it cannot be done (the folder cannot be written to, a file is in its place, a folder of that
+ *             name is somebody else's, a file is held), the update is done all the same, the old files go as without it, and the
+ *             log says so; there may be no previous version then. Nothing here reads the folder to put an exchange right.
  *   (lock)    Install, FinishInterrupted and CleanUp hold _update_lock open while they work; it goes with the process.
  *             A copy that starts meanwhile waits for it, 15 s at most, and touches nothing. Install holds it from before
  *             the download: a copy that starts during a slow one gives up after those 15 s and says so. A second Install at
@@ -44,8 +51,9 @@
  * nothing is signed). A copy that starts in the very moment in which a swap begins can have loaded a DLL of the old version. After
  * a power cut on exFAT the order of the writes is the disk's own affair. A bundle holds plain files with plain names: one with two
  * names that differ in case only, with a name ending in .old or .new, or beginning with _update_, is refused. Once a whole new
- * version has started, its old files are gone: when it then turns out not to work, the player unpacks the earlier release's zip
- * over the folder (every file except Config::keep). Nothing here goes back to an older version by itself.
+ * version has started, its old files are gone (or in "previous version"): when it then turns out not to work, the player unpacks the
+ * earlier release's zip over the folder (every file except Config::keep), or copies what is in "previous version" over it. Nothing
+ * here goes back to an older version by itself.
  *
  * An update made by a version from before the list of checksums (2026-12-23) knows neither the list nor the lock: it leaves .old
  * files and their names only, which CleanUp deals with at the new version's first start.
@@ -70,8 +78,8 @@
  * "stuck:<n>" lets the n-th file go in by the two steps only; "onestep" lets the install fail where it would need them; "gone"
  * removes the new exe right after the swap, "harm" changes it, "harmdll" the file before it, "late" removes the exe only when
  * the install has ended; "lostold", with one of those, removes a library's .old file too. In FinishInterrupted: "back:<n>"
- * ends the process after n old files were put back; "refuse" does as if Windows would not let the place of the running program
- * be taken.
+ * ends the process after n old files were put back, "keep:<n>" after n were moved into "previous version"; "refuse" does as if
+ * Windows would not let the place of the running program be taken.
  *
  * No message box for an unattended run: with RECOMP_NO_BOXES=1 in the environment, or a stand-in for GitHub as above, RunPrompt's
  * boxes are not shown; their text goes to stderr ("message box (not shown): ...") and a question is answered with No, or, with
@@ -101,7 +109,15 @@ struct Config {
   std::string asset_prefix;       // the bundle is <asset_prefix><tag>.zip, e.g. "Game-PC-"
   std::string exe_name;           // "game.exe"
   std::vector<std::string> keep;  // bundle files never copied over the player's own, e.g. {"game.ini"}
+  // true: the version before stays in the folder "previous version" beside the program (see the top of this file). false: its files are
+  // removed once the new version is found whole, as ever. Only the NEW version's own FinishInterrupted looks at it.
+  bool keep_previous = false;
 };
+
+// That folder, and the list in it, which says what version it holds and with which checksums. Without the list, or with a file that is not
+// there or not as the list says, it is no whole version.
+inline constexpr const char* kPreviousFolder = "previous version";
+inline constexpr const char* kPreviousList = "_update_previous.txt";
 
 struct Release {
   enum class Status { kUpToDate, kNewer, kError };
