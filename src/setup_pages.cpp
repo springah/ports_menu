@@ -100,6 +100,10 @@ std::string setup_fill(const std::string& text, const std::vector<std::pair<std:
   return out.append(text, at, std::string::npos);
 }
 
+std::string setup_update_notice(const std::string& tag, const std::string& version, const SetupWords& words) {
+  return setup_fill(words.update_notice, {{"tag", tag}, {"version", version}});
+}
+
 void SetupProgress::line(std::string text) {
   const std::lock_guard<std::mutex> lock(mutex_);
   lines_.push_back(std::move(text));
@@ -157,7 +161,7 @@ struct SetupPages::Impl {
   SetupResult result;
 
   // Updates
-  enum class View { Nothing, Asking, UpToDate, Newer, ByHand, NoAnswer, Fetching, Exchanging, Installed, Failed };
+  enum class View { Nothing, Question, Asking, UpToDate, Newer, ByHand, NoAnswer, Fetching, Exchanging, Installed, Failed };
   bool asking = false, answered = false, installing = false, installed = false;
   SetupRelease release;
   SetupUpdateStep step;
@@ -170,9 +174,23 @@ struct SetupPages::Impl {
   View view = View::Nothing;
   bool tested_install = false, tested_restart = false, tested_quit = false;
 
+  // What the program asked at its start
+  bool start_waits = false;             // at_start has not answered yet
+  bool drew = false;                    // there was a picture: too late for a question
+  SetupRelease start_release;           // its answer, for as long as it is good; Failed: there is none
+  bool question = false;
+  Page behind = Page::Setup;            // the page the question is in front of
+  bool for_update = false;              // SetupReason::Update: behind it is the game
+  bool restarts = false;                // the player has said yes: the new program starts by itself when it is there
+
   explicit Impl(SetupHost h) : host(std::move(h)) {
     if (host.reason == SetupReason::GameMissing && !host.install_root.empty()) host.game_root = host.install_root;
-    if (host.damaged.empty()) {
+    start_waits = host.updates.at_start && host.updates.off.empty();
+    for_update = host.reason == SetupReason::Update && host.damaged.empty();
+    if (host.reason == SetupReason::Update) host.reason = SetupReason::Asked;   // for the pages he may come to
+    if (for_update) {
+      there = whole = true;   // the program was about to start it
+    } else if (host.damaged.empty()) {
       look_at_game();
     } else {   // the host has read the files just now and says what is wrong: they are not read again for the same answer
       page = Page::Damaged;
@@ -258,6 +276,8 @@ struct SetupPages::Impl {
       go_to(Page::Updates);
       ask_for_release();
     }
+    poll_start();
+    if (finished) return;
     poll_chooser();
     poll_worker();
     if (finished) return;
@@ -433,6 +453,7 @@ struct SetupPages::Impl {
         if (there && !whole) damaged(w.damaged_copy);
         break;
       case SetupReason::NoGame: setup_text(words(host.opens_archives ? w.no_game : w.no_game_plain)); break;
+      case SetupReason::Update: break;   // (the constructor makes another one of it)
     }
     if (!host.warning.empty()) {
       ImGui::Spacing();
@@ -550,6 +571,8 @@ struct SetupPages::Impl {
     }
     if (button(w.quit)) quit();
     setup_text(host.updates.off, Tone::Dim);   // under the buttons, on a line of its own
+    if (start_release.state == SetupRelease::State::Newer && !start_release.skipped)
+      setup_text(words(w.found_at_start, {{"tag", start_release.tag}}), Tone::Good);
   }
 
   // ---- Working ------------------------------------------------------------------------------------------------------
@@ -695,15 +718,62 @@ struct SetupPages::Impl {
 
   // ---- Updates ------------------------------------------------------------------------------------------------------
 
-  void ask_for_release() {
+  // `anew`: the player wants to know how it is now, whatever was answered at the start.
+  void ask_for_release(bool anew = false) {
     if (asking || installing || files_changed || !host.updates.check) return;   // (files_changed: it goes on saying what became of it)
     answered = installed = false;
+    if (anew) start_release = {};
+    if (start_release.state != SetupRelease::State::Failed) {
+      release = start_release;
+      answered = true;
+      return;
+    }
     asking = true;
-    host.updates.check();
+    if (!start_waits) host.updates.check();   // (else its answer is on the way already: poll_start)
+  }
+
+  bool can_install(const SetupRelease& r) const { return host.updates.installs && r.installable && host.updates.install; }
+
+  void poll_start() {
+    const bool first = !std::exchange(drew, true);
+    SetupRelease answer;
+    if (start_waits && host.updates.at_start(answer)) {
+      start_waits = false;
+      start_release = std::move(answer);
+      const bool newer = start_release.state == SetupRelease::State::Newer;
+      question = first && newer && !start_release.skipped && can_install(start_release) && !host.open_updates && host.auto_source.empty();
+      if (question) {
+        log("update question: " + start_release.tag);
+        release = start_release;
+        answered = true;
+        behind = page;
+        go_to(Page::Updates);
+      } else if (asking) {   // the page Updates waits for it
+        asking = false;
+        if (newer || start_release.state == SetupRelease::State::UpToDate) {
+          release = start_release;
+          answered = true;
+          log("update check: " + release.message);
+        } else {
+          ask_for_release();   // the start had little time; here the player asks, and may wait
+        }
+      }
+    }
+    if (first && for_update && !question && !host.open_updates && host.auto_source.empty()) {
+      log("there is no update to ask about; the game starts");
+      play();
+    }
+  }
+
+  // "Not now": to where the program was going.
+  void leave_question() {
+    question = false;
+    go_to(behind == Page::Damaged && whole ? Page::Setup : behind);
+    if (for_update) play();
   }
 
   void poll_updates() {
-    if (asking) {
+    if (asking && !start_waits) {
       SetupRelease answer;
       if (!host.updates.checked || host.updates.checked(answer)) {
         asking = false;
@@ -714,6 +784,9 @@ struct SetupPages::Impl {
     }
     poll_install();
     look_at_step();
+    if (installing || !std::exchange(restarts, false) || !update_result.ok || !host.updates.restart) return;
+    tested_restart = true;   // (a test need not press that button as well)
+    restart();
   }
 
   void look_at_step() {
@@ -737,6 +810,7 @@ struct SetupPages::Impl {
     installed = true;
     update_result = std::move(answer);
     owed = closes && !given_up;
+    restarts = restarts && !closes;   // he has said that the program is to end: then that, and no new one
     files_changed = host.updates.files_changed ? host.updates.files_changed() : update_result.ok;
     focus_pending = true;
     log("update install: " + update_result.message + (files_changed ? " (the files are not this program's: no Play from here)" : ""));
@@ -784,13 +858,14 @@ struct SetupPages::Impl {
   }
 
   View view_now() const {
+    if (question) return View::Question;
     if (asking) return View::Asking;
     if (installing) return step.stage == SetupUpdateStep::Stage::Exchange ? View::Exchanging : View::Fetching;
     if (installed) return update_result.ok ? View::Installed : View::Failed;
     if (!answered) return View::Nothing;
     if (release.state == SetupRelease::State::UpToDate) return View::UpToDate;
     if (release.state == SetupRelease::State::Failed) return View::NoAnswer;
-    return host.updates.installs && release.installable && host.updates.install ? View::Newer : View::ByHand;
+    return can_install(release) ? View::Newer : View::ByHand;
   }
 
   // The page's buttons come and go with its state, and each state says where the cursor is. None may be forgotten: after a download
@@ -826,8 +901,31 @@ struct SetupPages::Impl {
   void draw_updates() {
     const SetupWords& w = host.words;
     const Values tag = {{"tag", release.tag}};
-    setup_heading(words(w.updates).c_str());
+    setup_heading((view == View::Question ? words(w.question_title, tag) : words(w.updates)).c_str());
     switch (view) {
+      case View::Question:
+        setup_text(words(w.question, tag));
+        if (host.updates.keeps_previous) setup_text(words(w.question_kept, tag));
+        foot();
+        if (button(w.yes_update) || test("yes"))
+          later([this] {
+            question = false;
+            restarts = true;
+            install_update();
+          });
+        ImGui::SameLine();
+        focus_here();   // a stray Enter starts the game and replaces nothing
+        if (button(w.not_now) || back_pressed() || test("not now")) later([this] { leave_question(); });
+        if (!host.updates.skip) break;
+        ImGui::SameLine();
+        if (button(w.skip_version) || test("skip"))
+          later([this] {
+            log("the player skips " + release.tag);
+            start_release.skipped = true;
+            host.updates.skip(release.tag);
+            leave_question();
+          });
+        break;
       case View::Nothing:
         foot();
         back_and_play(true);
@@ -843,7 +941,7 @@ struct SetupPages::Impl {
         setup_text(release.message, view == View::UpToDate ? Tone::Normal : Tone::Marker);
         foot();
         focus_here();
-        if (button(w.check_again)) later([this] { ask_for_release(); });
+        if (button(w.check_again)) later([this] { ask_for_release(true); });
         ImGui::SameLine();
         back_and_play(false);
         break;

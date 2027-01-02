@@ -1,0 +1,44 @@
+# The question about a newer version, before the game starts: what the program asked at its start was answered in time.
+size 1280 800
+setup for-update newer keeps-previous
+expect setup-page updates
+expect focus "Not now"
+expect buttons-seen yes
+shot question
+# the cursor is never on what replaces files; the pad reaches all three
+press left
+expect focus "Yes, update"
+press right
+press right
+expect focus "Skip this version"
+press a
+expect log "setup: writes down to skip v0.2"
+expect setup-page finished
+
+# B is "Not now"
+setup for-update newer
+press b
+expect setup-page finished
+expect log-count "setup: writes down to skip v0.2" 1
+
+# the window is up for another reason and the answer comes later: a line, and nothing moves
+setup first start
+expect focus "Add a file..."
+setup-say newer
+expect focus "Add a file..."
+expect buttons-seen yes
+shot line_on_setup
+# nothing is installed by itself on this system: no question
+setup asked game start newer by-hand
+expect setup-page setup
+
+# yes: the new one starts by itself
+setup for-update newer keeps-previous
+key LeftArrow
+key Enter
+expect log "setup: installs v0.2"
+expect focus "Cancel"
+setup-say exchanging
+setup-say updated
+expect log "setup: restarts"
+expect quit yes

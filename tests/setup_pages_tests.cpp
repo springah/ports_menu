@@ -158,6 +158,14 @@ static const std::vector<State> kStates = {
     {"updates, failed half-way", {"updates", "game", "newer", "installs-update"}, {"exchanging", "update-mixed"}, "updates", "Quit", "the next start puts the files right"},
     {"updates, cancelled", {"updates", "game", "newer", "installs-update"}, {"!press"}, "updates", "Back", "Cancelled; nothing was changed"},
     {"updates, the new one does not start", {"updates", "game", "newer", "installs-update", "restarts", "restart-fails"}, {"updated"}, "updates", "Back", "could not be started"},
+    {"question", {"for-update", "newer"}, {}, "updates", "Not now", "This is v0.1. Update now? The game restarts when it is done. Your game files, saved games and standin.ini are not touched."},
+    {"question, the version before is kept", {"for-update", "newer", "keeps-previous"}, {}, "updates", "Not now", "This version is kept, so you can go back to it."},
+    {"question, nowhere to write it down", {"for-update", "newer", "cannot-skip"}, {}, "updates", "Not now", "v0.2 is out"},
+    {"question, over the first run", {"first", "start", "newer"}, {}, "updates", "Not now", "v0.2 is out"},
+    {"question, yes", {"for-update", "newer", "says-yes"}, {}, "updates", "Cancel", "Downloading v0.2..."},
+    {"question, yes and failed", {"for-update", "newer", "says-yes"}, {"update-fails"}, "updates", "Back", "the connection was lost"},
+    {"question, yes, and the new one does not start", {"for-update", "newer", "says-yes", "restart-fails"}, {"updated"}, "updates", "Back", "could not be started"},
+    {"a newer version, found while the window is up", {"first", "start"}, {"newer"}, "setup", "Add a file...", "v0.2 is out. This is v0.1."},
     {"damaged", {"damaged"}, {}, "damaged", "Add your game files", "one of its files is damaged"},
 };
 
@@ -202,7 +210,8 @@ static void test_where_play_is() {
       {"asked for, a game is there", "Play"}, {"the folder is gone, a copy is there", "Play the installed copy"}, {"done", "Play"},
       {"done, failed, a game is there", "Play"}, {"updates, asking", "Play"}, {"updates, up to date", "Play"}, {"updates, newer", "Play"},
       {"updates, nothing to install", "Play"}, {"updates, by hand", "Play"}, {"updates, by hand, no browser", "Play"},
-      {"updates, failed", "Play"}, {"updates, cancelled", "Play"}, {"updates, the new one does not start", "Play"}};
+      {"updates, failed", "Play"}, {"updates, cancelled", "Play"}, {"updates, the new one does not start", "Play"},
+      {"question, yes and failed", "Play"}, {"question, yes, and the new one does not start", "Play"}};
   for (const State& state : kStates) {
     g_about = state.name;
     Run run;
@@ -409,6 +418,197 @@ static void test_update() {
     run.say({"updated"});
     run.frames(8);
     CHECK(run.times("setup: restarts") == 1 && run.stand.wants_quit);
+  }
+}
+
+// What the program asked at its start: the question, its three answers, and that nobody is asked a second time.
+static void test_question() {
+  const char* const asks = "setup: asks for the newest release";
+  const char* const plays = "setup: play from ";
+  const auto click = [](Run& run, const char* label) {
+    for (const auto& item : run.stand.items())
+      if (item.label == label) {
+        ImGui::GetIO().AddMousePosEvent(item.middle.x, item.middle.y);
+        break;
+      }
+    run.frames(2);
+    ImGui::GetIO().AddMouseButtonEvent(0, true);
+    run.frames(2);
+    ImGui::GetIO().AddMouseButtonEvent(0, false);
+    run.frames(3);
+    ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    run.frames(1);
+  };
+  const auto press = [&](Run& run, const char* how, const char* label) {   // the cursor is on "Not now"
+    if (std::string(how) == "mouse") return click(run, label);
+    const bool pad = std::string(how) == "pad";
+    const std::string to = label;
+    if (to == "Yes, update") run.key(pad ? ImGuiKey_GamepadDpadLeft : ImGuiKey_LeftArrow);
+    if (to == "Skip this version") run.key(pad ? ImGuiKey_GamepadDpadRight : ImGuiKey_RightArrow);
+    CHECK(run.stand.focus() == to);
+    run.key(pad ? ImGuiKey_GamepadFaceDown : ImGuiKey_Enter);
+  };
+  for (const char* how : {"pad", "keys", "mouse"}) {
+    g_about = how;
+    {   // no, and straight into the game
+      Run run({"for-update", "newer"});
+      CHECK(run.stand.focus() == "Not now" && run.stand.items().size() == 3);
+      press(run, how, "Not now");
+      CHECK(run.stand.page() == "finished" && run.logged(plays) && !run.logged("skip") && !run.logged("installs"));
+    }
+    {   // never again
+      Run run({"for-update", "newer"});
+      press(run, how, "Skip this version");
+      CHECK(run.stand.page() == "finished" && run.logged(plays) && run.times("setup: writes down to skip v0.2") == 1);
+    }
+    {   // yes: and nothing more has to be pressed
+      Run run({"for-update", "newer"});
+      press(run, how, "Yes, update");
+      CHECK(run.times("setup: installs v0.2") == 1 && run.stand.focus() == "Cancel" && !run.stand.wants_quit);
+      run.say({"exchanging"});
+      run.frames(3);
+      CHECK(!run.logged("restarts"));
+      run.say({"updated"});
+      run.frames(3);
+      CHECK(run.times("setup: restarts") == 1 && run.stand.wants_quit && !run.logged(plays) && !run.logged("skip") && run.times(asks) == 0);
+    }
+  }
+  g_about.clear();
+  for (const ImGuiKey key : {ImGuiKey_GamepadFaceRight, ImGuiKey_Escape}) {   // B and Escape: not now
+    Run run({"for-update", "newer"});
+    run.key(key);
+    CHECK(run.stand.page() == "finished" && run.logged(plays) && !run.logged("skip"));
+  }
+  {   // over a window that is up for another reason: that one is behind it, the question comes once, and GitHub is not asked again
+    Run run({"first", "start", "newer"});
+    run.key(ImGuiKey_Enter);
+    CHECK(run.stand.page() == "setup" && run.stand.focus() == "Add a file..." && run.shows("v0.2 is out. This is v0.1."));
+    for (int i = 0; i < 2; ++i) {
+      CHECK(run.to("Check for updates"));
+      run.key(ImGuiKey_Enter);
+      CHECK(run.stand.page() == "updates" && run.stand.focus() == "Back" && run.shows("v0.2 is available (this is v0.1)") && run.has("Download and install"));
+      run.key(ImGuiKey_Enter);
+      CHECK(run.stand.page() == "setup");
+    }
+    CHECK(run.times(asks) == 0);
+    CHECK(run.to("Check for updates"));
+    run.key(ImGuiKey_Enter);
+    CHECK(run.to("Download and install"));   // this way it restarts when he says so
+    run.key(ImGuiKey_Enter);
+    run.say({"exchanging", "updated"});
+    run.frames(6);
+    CHECK(run.stand.focus() == "Restart now" && !run.logged("restarts"));
+  }
+  {   // ... Damaged, and skipped there
+    Run run({"damaged", "start", "newer"});
+    CHECK(run.stand.page() == "updates");
+    run.key(ImGuiKey_RightArrow);
+    run.key(ImGuiKey_Enter);
+    CHECK(run.stand.page() == "damaged" && run.stand.focus() == "Add your game files" && run.logged("writes down to skip v0.2"));
+    run.key(ImGuiKey_Enter);
+    CHECK(run.stand.page() == "setup" && !run.shows("v0.2 is out."));
+  }
+  {   // skipped before: no question and no line, and the page installs it on request
+    Run run({"asked", "game", "start", "newer", "skipped"});
+    CHECK(run.stand.page() == "setup" && !run.shows("v0.2 is out."));
+    CHECK(run.to("Check for updates"));
+    run.key(ImGuiKey_Enter);
+    CHECK(run.shows("v0.2 is available") && run.to("Download and install") && run.times(asks) == 0);
+    run.key(ImGuiKey_Enter);
+    CHECK(run.logged("installs v0.2"));
+  }
+  for (const std::vector<std::string>& words : std::vector<std::vector<std::string>>{   // nothing to ask: the game starts
+           {"for-update", "newer", "skipped"}, {"for-update", "newer", "by-hand"}, {"for-update", "no-download"}, {"for-update", "up-to-date"},
+           {"for-update", "no-answer"}, {"for-update"}}) {
+    g_about = words.back();
+    Run run(words);
+    CHECK(run.stand.page() == "finished" && run.times(here("setup: play from D:\\Games\\Stand-in\\game")) == 1);
+  }
+  g_about.clear();
+  {   // the game cannot start after all: the page says why
+    Run run({"for-update", "newer", "cannot-start"});
+    run.key(ImGuiKey_Enter);
+    CHECK(run.stand.page() == "damaged" && !run.logged(plays));
+  }
+  {   // where nothing is installed: no question, only the line, and the page says where to get it
+    Run run({"asked", "game", "start", "newer", "by-hand"});
+    CHECK(run.stand.page() == "setup" && run.shows("v0.2 is out. This is v0.1."));
+    CHECK(run.to("Check for updates"));
+    run.key(ImGuiKey_Enter);
+    CHECK(run.shows("download the new version from the release page") && run.times(asks) == 0);
+  }
+  {   // the answer comes while the page Updates waits for it, and while another one is up: nothing moves, one request
+    Run run({"first", "start"});
+    CHECK(run.to("Check for updates"));
+    run.key(ImGuiKey_Enter);
+    CHECK(run.shows("Asking GitHub") && run.times(asks) == 0);
+    run.say({"newer"});
+    run.frames(4);
+    CHECK(run.shows("v0.2 is available") && run.has("Download and install") && run.stand.focus() == "Back" && run.times(asks) == 0);
+    Run other({"first", "start"});
+    other.key(ImGuiKey_RightArrow);
+    other.say({"newer"});
+    other.frames(4);
+    CHECK(other.stand.page() == "setup" && other.stand.focus() == "Add a folder..." && other.shows("v0.2 is out. This is v0.1."));
+  }
+  {   // no answer at the start: the button asks as ever, and so does the page that waited
+    Run run({"first", "start", "no-answer"});
+    CHECK(run.stand.page() == "setup" && run.times(asks) == 0);
+    CHECK(run.to("Check for updates"));
+    run.key(ImGuiKey_Enter);
+    CHECK(run.times(asks) == 1);
+    Run waits({"first", "start"});
+    CHECK(waits.to("Check for updates"));
+    waits.key(ImGuiKey_Enter);
+    waits.say({"no-answer"});
+    waits.frames(4);
+    CHECK(waits.times(asks) == 1 && waits.shows("there is no connection"));
+  }
+  {   // up to date: shown without a question to GitHub, until the player wants to know it anew
+    Run run({"first", "start", "up-to-date"});
+    CHECK(run.to("Check for updates"));
+    run.key(ImGuiKey_Enter);
+    CHECK(run.shows("You are up to date") && run.stand.focus() == "Check again" && run.times(asks) == 0);
+    run.key(ImGuiKey_Enter);
+    CHECK(run.times(asks) == 1);
+  }
+  {   // the player asked for the page Updates: no question, and no second request
+    Run run({"updates", "start", "newer"});
+    CHECK(run.stand.page() == "updates" && run.stand.focus() == "Back" && run.has("Download and install") && run.times(asks) == 0);
+  }
+  {   // a launcher updates the game: what the start found is not looked at
+    Run run({"asked", "game", "start", "newer", "launcher"});
+    CHECK(run.stand.page() == "setup" && !run.shows("v0.2 is out."));
+  }
+  {   // yes, then cancelled; and yes, then the window is closed while files are replaced: nothing is started by itself
+    Run run({"for-update", "newer", "says-yes"});
+    run.frames(3);
+    run.key(ImGuiKey_Escape);
+    CHECK(run.shows("Cancelled; nothing was changed") && run.stand.focus() == "Back" && run.has("Play") && !run.logged("restarts"));
+    for (const bool drawn : {true, false}) {
+      Run closed({"for-update", "newer", "says-yes"});
+      closed.frames(3);
+      closed.say({"exchanging"});
+      closed.stand.pages()->will_close(true);
+      CHECK(closed.stand.pages()->exchange() == SetupExchange::GoesOn);
+      closed.say({"updated"});
+      if (drawn) closed.frames(2);
+      CHECK(closed.stand.pages()->exchange() == SetupExchange::Done);
+      closed.frames(3);
+      CHECK(!closed.logged("restarts") && !closed.stand.wants_quit);
+    }
+  }
+  {   // the words: filled in, and one of them the game's own
+    CHECK(setup_update_notice("v1.3.7", "1.3.6") == "v1.3.7 is out (this is v1.3.6). Settings, Updates says where to get it.");
+    SetupWords own;
+    own.update_notice = "{tag}!";
+    CHECK(setup_update_notice("v1.3.7", "1.3.6", own) == "v1.3.7!");
+    Run run;
+    run.stand.host().words.question = "{name} {tag} for {version}?";
+    run.stand.host().words.not_now = "Later";
+    run.say({"for-update", "newer"});
+    run.frames(3);
+    CHECK(run.shows("Stand-in Game v0.2 for 0.1?") && run.stand.focus() == "Later" && run.has("Yes, update"));
   }
 }
 
@@ -907,6 +1107,7 @@ int main(int, char** argv) {
   test_where_play_is();
   test_install();
   test_update();
+  test_question();
   test_ending();
   test_vanished_buttons();
   test_choosing_and_typing();

@@ -139,7 +139,23 @@ struct SetupWords {
   std::string release_page = "Open the release page";
   std::string check_again = "Check again";
   std::string restart = "Restart now";
+
+  // The question about a newer version that was found at the program's start (SetupUpdates::at_start). {tag} as above.
+  std::string question_title = "{tag} is out";
+  std::string question =
+      "This is v{version}. Update now? The game restarts when it is done. Your game files, saved games and {settings} are not touched.";
+  std::string question_kept = "This version is kept, so you can go back to it.";   // where SetupUpdates::keeps_previous is true
+  std::string yes_update = "Yes, update";
+  std::string not_now = "Not now";
+  std::string skip_version = "Skip this version";
+  std::string found_at_start = "{tag} is out. This is v{version}.";   // on the Setup page, when the answer comes while it is up
+  // In the running game, where nothing is installed by itself: see setup_update_notice.
+  std::string update_notice = "{tag} is out (this is v{version}). Settings, Updates says where to get it.";
 };
+
+// The sentence for a game that shows a notice in place of the question (its Menu::notice), as on a system where SetupUpdates::installs is
+// false. `tag` is the release's name, "v1.1", and `version` this one's, "1.0". It needs no pages and no window.
+std::string setup_update_notice(const std::string& tag, const std::string& version, const SetupWords& words = {});
 
 // What the library fills its words in with: {key} by its value, once and from left to right, so that a value which itself holds
 // a {key} (a folder's name may) stays as it is. Brackets around an empty value go with it, and the blank before them.
@@ -197,6 +213,7 @@ struct SetupRelease {
   std::string tag;            // "v1.1"
   std::string page_url;
   bool installable = false;   // it has a download that `install` can install
+  bool skipped = false;       // the player does not want to be asked about it (at_start alone); the Updates page shows it all the same
 };
 
 struct SetupUpdateStep {
@@ -226,6 +243,17 @@ struct SetupUpdates {
   std::function<bool()> files_changed;
   std::function<bool(std::string* why)> restart;            // starts the new program; true: SetupHost::quit is called next
   std::function<bool(const std::string& url)> open_page;    // empty: no such button, and the address is shown instead
+
+  // What the program asked by itself when it started, before there were pages. Called once a frame until it says true, as `checked` is.
+  // What it answers is not asked for again: the Updates page shows it until the player presses "Check again". Failed: no answer, and then
+  // "Check for updates" asks as ever.
+  // A newer release that can be installed here and is not skipped is a question, if it is known by the first picture: "Yes, update" goes
+  // on with install and, when that has worked, with restart, by itself; "Not now", Escape and B leave it at that; "Skip this version"
+  // calls `skip` first. It is asked once. Where nothing can be installed there is none (setup_update_notice is for that), nor with
+  // open_updates, auto_source or `off`. An answer that comes later is a line on the Setup page: nothing moves under the player's hands.
+  std::function<bool(SetupRelease&)> at_start;
+  std::function<void(const std::string& tag)> skip;         // not to be asked about this one again: the game writes it down; empty: no button
+  bool keeps_previous = false;                              // the updater keeps the version before (its Config::keep_previous): says so
 };
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -237,6 +265,8 @@ enum class SetupReason {
   NewFiles,      // there is one, and the drop folder has files that were not there before
   Asked,         // the player asked for the set-up
   GameMissing,   // the folder he chose to play from is gone
+  Update,        // nothing but a newer version (SetupUpdates::at_start): the game was about to start, and does after "Not now". has_game
+                 // and whole are not asked for that, why_not is. Should there be nothing to ask, the game starts with the first picture
 };
 
 struct SetupSource {
@@ -309,7 +339,8 @@ struct SetupHost {
   std::function<void(const std::string& line)> log;   // what the program's log should have
   bool log_input = false;                  // the mouse and the presses as well
   // A test presses a button of the Updates page: asked for "install", "cancel", "restart" and "quit" (while files are being
-  // replaced) while that button could be pressed; true presses it, install, restart and quit once only.
+  // replaced) while that button could be pressed; true presses it, install, restart and quit once only. The question asks for "yes",
+  // "not now" and "skip".
   std::function<bool(const char* button)> test_press;
   // Called behind every button, box and list as it is drawn (ImGui::IsItemFocused and the like are about it), with its label; the
   // box is "the path" and every list "the list". For scripts that follow the cursor.

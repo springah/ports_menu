@@ -161,6 +161,12 @@ bool SetupStand::say(const std::string& word) {
   else if (word == "working") host_.auto_source = kPackage, work_->stand(true);
   else if (word == "done") host_.auto_source = kPackage, host_.stay_on_result = true, work_->at_once = true;
   else if (word == "updates") host_.open_updates = true, host_.reason = SetupReason::Asked;
+  // what the program asked at its start: "start" (the answer is release_, as with the button), and that the window is up for that alone
+  else if (word == "start") start_ = true;
+  else if (word == "for-update") host_.reason = SetupReason::Update, has_game_ = start_ = true;
+  else if (word == "skipped") skipped_ = true;       // the player has skipped that release before
+  else if (word == "cannot-skip") can_skip_ = false;
+  else if (word == "keeps-previous") host_.updates.keeps_previous = true;
   else if (word == "by-hand") host_.updates.installs = false;
   else if (word == "no-browser") browser_ = false;
   // the system's own dialog
@@ -188,8 +194,9 @@ bool SetupStand::say(const std::string& word) {
   else if (word == "exchanging") step_.stage = SetupUpdateStep::Stage::Exchange;
   else if (word == "updated" || word == "update-fails") outcome_ = word;
   else if (word == "update-mixed") outcome_ = "update-fails", mixed_ = true;   // and the files are not one version any more
-  else if (word == "installs-update" || word == "restarts") {   // as if "Download and install" was pressed, and "Restart now"; before the first picture
-    host_.test_press = [before = host_.test_press, which = std::string(word == "restarts" ? "restart" : "install")](const char* button) {
+  else if (word == "installs-update" || word == "restarts" || word == "says-yes") {   // as if "Download and install" was pressed, "Restart now"
+    host_.test_press = [before = host_.test_press,                                     // and "Yes, update"; before the first picture
+                        which = std::string(word == "restarts" ? "restart" : word == "says-yes" ? "yes" : "install")](const char* button) {
       return which == button || (before && before(button));
     };
   } else if (word == "restart-fails") restart_fails_ = true;
@@ -267,6 +274,12 @@ void SetupStand::fill_host() {
     }
     return true;
   };
+  if (start_)
+    u.at_start = [this, answer = u.checked](SetupRelease& release) {
+      release.skipped = skipped_;
+      return answer(release);
+    };
+  if (can_skip_) u.skip = [say](const std::string& tag) { say("writes down to skip " + tag); };
   u.install = [this, say](const SetupRelease& release) {
     say("installs " + release.tag);
     cancelled_ = mixed_ = false;
@@ -306,7 +319,8 @@ void SetupStand::fill_host() {
     if (pressed) say(label);
     const ImGuiWindow* const w = ImGui::GetCurrentWindow();
     if (in_foot && !w->ClipRect.Contains(ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()))) buttons_seen_ = false;
-    if (!(ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) && label != "the list") items_.push_back({label, ImGui::GetItemID()});
+    if (!(ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) && label != "the list")
+      items_.push_back({label, ImGui::GetItemID(), ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()).GetCenter()});
   };
 }
 

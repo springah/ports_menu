@@ -42,6 +42,7 @@ class SetupStand {
   struct Item {
     std::string label;
     ImGuiID id;
+    ImVec2 middle;
   };
   const std::string& focus() const { return focus_; }          // the label of what has the cursor
   const std::vector<Item>& items() const { return items_; }    // what can be pressed in the last picture, in order
@@ -69,7 +70,7 @@ class SetupStand {
   bool files_ = false, has_game_ = false, damaged_ = false, in_place_ = false, browser_ = true;
   std::string why_not_, chooser_;
   // the updater: what it will say
-  bool cancelled_ = false, restart_fails_ = false, mixed_ = false;
+  bool cancelled_ = false, restart_fails_ = false, mixed_ = false, start_ = false, skipped_ = false, can_skip_ = true;
   std::string release_, outcome_;
   pmenu::SetupUpdateStep step_;
 };
