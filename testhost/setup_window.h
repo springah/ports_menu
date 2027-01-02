@@ -1,56 +1,73 @@
-// A made-up set-up window, as a game shows one before it starts: plain ImGui pages in the library's look (ports_menu/setup_look.h).
-// It finds, copies and downloads nothing: its buttons change what is shown or write a line into the log.
+// The set-up window of a made-up game: the library's real pages (ports_menu/setup_pages.h) over stand-ins for everything a game would
+// hand them. It reads, copies and downloads nothing; the install is a thread that counts, and the updater says what a script tells it.
 #pragma once
 
-#include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "ports_menu/setup_look.h"
+#include "ports_menu/setup_pages.h"
 
 namespace testhost {
 
-class SetupPages {
+class SetupStand {
  public:
-  enum class Page { Find, Working, Done, Updates };
+  explicit SetupStand(std::vector<std::string>& log);
+  ~SetupStand();
 
-  explicit SetupPages(std::vector<std::string>& log) : log_(log) { add_long_names(); }
-
-  // What a script says: a page ("find", "working", "done", "updates"), or what is on it. False: no such word.
+  // What a script says; the words are in setup_window.cpp. Those about the game and its window count before the first picture, those
+  // about the install and the updater at any time. False: no such word.
   bool say(const std::string& word);
   void draw(ImVec2 display, ImFont* font);
-  const std::string& focus() const { return focus_; }     // the label of what has the cursor
-  bool all_buttons_seen() const { return buttons_seen_; }   // every button of the foot was drawn whole
-  const char* page_at() const { return scroll_max_ <= 0.0f ? "whole" : scroll_ <= 0.0f ? "top" : scroll_ >= scroll_max_ ? "end" : "between"; }
+  pmenu::SetupHost& host() { return host_; }   // before the first picture, for what no word says; the stand-ins go over it
+  pmenu::SetupPages* pages() { return pages_.get(); }   // null before the first picture
+
+  std::string page() const;   // "setup", "working", "done", "updates", "damaged", or "finished"
+  // Waits until the pages show `name`: the worker has ends of its own in real time. `frame` draws a picture. False: they never did.
+  template <class Frame>
+  bool wait_for(const std::string& name, const Frame& frame) {
+    for (int i = 0; i < 400 && page() != name; ++i) {
+      nap();
+      frame();
+    }
+    return page() == name;
+  }
+  bool worker_gone() const;   // none of the installs that were begun still runs
+
+  struct Item {
+    std::string label;
+    ImGuiID id;
+  };
+  const std::string& focus() const { return focus_; }          // the label of what has the cursor
+  const std::vector<Item>& items() const { return items_; }    // what can be pressed in the last picture, in order
+  bool all_buttons_seen() const { return buttons_seen_; }      // every button of the foot was drawn whole
+  const char* page_at() const;                                 // where its text is scrolled to: "whole", "top", "end" or "between"
   bool wants_quit = false;
 
+  static constexpr const char* kTitle = "Stand-in Game (test host) v0.1";
+
  private:
-  void draw_find();
-  void draw_working();
-  void draw_done();
-  void draw_updates();
-  void go_to(Page page);
-  bool button(const char* label);
-  void note_item(const char* label, bool in_foot);
-  bool back_pressed() const { return !after_release_ && back_pressed_; }
-  void after_release(std::function<void()> action);
-  void add_long_names();
+  struct Work;
+  void make_pages();
+  void fill_host();
+  static void nap();
 
   std::vector<std::string>& log_;
-  Page page_ = Page::Find;
-  bool focus_pending_ = true;
+  pmenu::SetupHost host_;
+  std::unique_ptr<pmenu::SetupPages> pages_;
+  std::shared_ptr<Work> work_;
   std::string focus_;
-  bool buttons_seen_ = true, foot_ = false;
-  std::function<void()> after_release_;
-  bool back_pressed_ = false, back_was_down_ = false;
+  std::vector<Item> items_;
+  bool buttons_seen_ = true;
+  ImFont* font_ = nullptr;
 
-  std::vector<std::string> sources_, long_names_, steps_;
-  std::string status_;
-  pmenu::Tone status_tone_ = pmenu::Tone::Marker;
-  bool every_tone_ = false, in_place_ = false, old_saves_ = false, by_launcher_ = false, busy_ = false;
-  char path_[256] = {};
-  float fraction_ = 0.42f, scroll_ = 0.0f, scroll_max_ = 0.0f;
-  bool newer_ = false, downloading_ = false, failed_ = false, update_failed_ = false;
+  bool files_ = false, has_game_ = false, damaged_ = false, in_place_ = false, browser_ = true;
+  std::string why_not_, chooser_;
+  // the updater: what it will say
+  bool cancelled_ = false, restart_fails_ = false, mixed_ = false;
+  std::string release_, outcome_;
+  pmenu::SetupUpdateStep step_;
 };
 
 }  // namespace testhost

@@ -262,14 +262,23 @@ struct Runner {
       host->same_rows = arg(1) == "same";
       host->build_menu();
       frames(1);
-    } else if (c == "setup") {   // setup <word>...: the made-up set-up window comes up anew with these; setup off: it is gone
-      host->setup = arg(1) == "off" ? nullptr : std::make_unique<testhost::SetupPages>(host->log);
+    } else if (c == "setup") {   // setup <word>...: the set-up window comes up anew with these; setup off: it is gone
+      host->setup.reset();
+      if (arg(1) != "off") host->setup = std::make_unique<testhost::SetupStand>(host->log);
       for (size_t i = 1; host->setup && i < w.size(); ++i)
         if (!host->setup->say(w[i])) check(false, "line " + std::to_string(line_no) + ": setup " + w[i], "unknown word");
       frames(3);
     } else if (c == "setup-say") {   // setup-say <word>...: in the one that is up
-      for (size_t i = 1; host->setup && i < w.size(); ++i) host->setup->say(w[i]);
+      for (size_t i = 1; host->setup && i < w.size(); ++i)
+        if (!host->setup->say(w[i])) check(false, "line " + std::to_string(line_no) + ": setup-say " + w[i], "unknown word");
       frames(3);
+    } else if (c == "setup-wait") {   // setup-wait <page>: until it is there, for the install's thread has its own time
+      const bool there = host->setup && host->setup->wait_for(arg(1), [&] { frames(1); });
+      check(there, "line " + std::to_string(line_no) + ": setup-wait " + arg(1), host->setup ? host->setup->page() : "no set-up window");
+      frames(3);
+    } else if (c == "type") {   // type <text>: into the box that is being typed in
+      ImGui::GetIO().AddInputCharactersUTF8(arg(1).c_str());
+      frames(2);
     } else if (c == "rule") {
       host->menu->save_rule = arg(1) == "savebutton" ? pmenu::SaveRule::SaveButton : pmenu::SaveRule::OnClose;
     } else if (c == "shot") {
@@ -295,6 +304,9 @@ struct Runner {
       } else if (k == "buttons-seen") {   // the set-up window's: none of its foot is cut off
         const bool seen = host->setup && host->setup->all_buttons_seen();
         check(seen == yes(2), what + all, seen ? "yes" : "no");
+      } else if (k == "setup-page") {   // which one is up
+        const std::string at = host->setup ? host->setup->page() : "no set-up window";
+        check(at == arg(2), what + all, at);
       } else if (k == "page-at") {   // its page: whole, or scrolled to its top, its end, or between
         const std::string at = host->setup ? host->setup->page_at() : "no set-up window";
         check(at == arg(2), what + all, at);

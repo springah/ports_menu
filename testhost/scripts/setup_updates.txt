@@ -1,0 +1,94 @@
+# The set-up window's Updates page, state by state. Buttons come and go on it: each state has its own place for the cursor.
+size 1280 800
+setup updates game
+expect setup-page updates
+expect focus "Back"
+# the answer comes while the page is up
+setup-say up-to-date
+expect focus "Check again"
+shot up_to_date
+setup updates no-answer
+expect focus "Check again"
+shot no_answer
+
+# the cursor never starts on what replaces files
+setup updates game newer
+expect focus "Back"
+expect buttons-seen yes
+shot newer
+press left
+expect focus "Open the release page"
+press left
+expect focus "Download and install"
+press a
+expect log "setup: installs v0.2"
+expect focus "Cancel"
+shot downloading
+# cancelled: that button is gone, the cursor is not
+press b
+expect log-count "setup: cancels the update" 1
+expect focus "Back"
+shot cancelled
+key RightArrow
+expect focus "Play"
+key LeftArrow
+expect focus "Back"
+key Enter
+expect setup-page setup
+
+# failed, and that is said; with the keyboard alone
+setup updates game newer
+key LeftArrow
+key LeftArrow
+expect focus "Download and install"
+key Enter
+expect focus "Cancel"
+setup-say update-fails
+expect focus "Back"
+shot failed
+key Tab
+expect focus "Play"
+key Enter
+expect setup-page finished
+
+# it works: while files are replaced there is no button, then there is one
+setup updates game newer
+press left 2
+press left 2
+press a
+setup-say unpacking
+expect focus "Cancel"
+setup-say exchanging
+expect focus ""
+shot exchanging
+setup-say will-close
+shot exchanging_closes
+setup-say updated
+expect focus "Restart now"
+shot updated
+press right
+expect focus "Quit"
+press left
+press a
+expect log "setup: restarts"
+expect quit yes
+
+# the files are neither the old nor the new version: no way into the game
+setup updates game newer installs-update
+setup-say exchanging
+setup-say update-mixed
+expect focus "Quit"
+shot mixed
+
+# where the player installs it by hand, and where no browser comes up
+setup updates game newer by-hand
+expect focus "Open the release page"
+shot by_hand
+press a
+expect log "setup: update check: the release page https://example.invalid/stand-in/releases/tag/v0.2 could not be opened"
+expect focus "Check again"
+setup updates game newer by-hand no-browser
+expect focus "Back"
+shot by_hand_no_browser
+setup updates game no-download
+expect focus "Open the release page"

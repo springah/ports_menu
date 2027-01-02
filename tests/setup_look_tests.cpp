@@ -1,6 +1,6 @@
 // Tests of the set-up window's look (ports_menu/setup_look.h): it leaves ImGui's style as it was, takes nothing from the style it
 // finds, stays inside the display with its buttons in sight, knows the height of a text beforehand, and puts the cursor where it is
-// asked to. The pages are the test host's made-up ones; no window.
+// asked to. Where whole pages are drawn they are those of setup_pages.h over the test host's made-up game; no window.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -118,8 +118,8 @@ static void test_style_restored() {
 static void test_host_style_does_not_show() {
   const ImGuiStyle was = ImGui::GetStyle();
   const ImVec2 display(1280, 800);
-  const std::vector<std::vector<const char*>> pages = {{"find"}, {"find", "files", "long-path", "old-saves", "every-tone", "status-bad"},
-                                                       {"working"}, {"done"}, {"done", "failed"}, {"updates", "newer"}, {"updates", "download"}};
+  const std::vector<std::vector<const char*>> pages = {{"first"}, {"missing", "files", "in-place", "old-saves", "launcher", "damaged-game"},
+                                                       {"working"}, {"done"}, {"done", "install-fails"}, {"updates", "newer"}, {"damaged"}};
   for (const auto& words : pages) {
     std::vector<uint32_t> pictures[2];
     for (int odd = 0; odd < 2; ++odd) {
@@ -139,9 +139,12 @@ static void test_host_style_does_not_show() {
         style.DisabledAlpha = 0.1f;
       }
       std::vector<std::string> log;
-      testhost::SetupPages setup(log);
+      testhost::SetupStand setup(log);
       for (const char* word : words) CHECK(setup.say(word));
-      for (int i = 0; i < 5; ++i) frame(display, [&] { setup.draw(display, font_for(display, TextSize::Normal)); });
+      const auto draw = [&] { frame(display, [&] { setup.draw(display, font_for(display, TextSize::Normal)); }); };
+      for (int i = 0; i < 5; ++i) draw();
+      if (std::strcmp(words[0], "done") == 0) CHECK(setup.wait_for("done", draw));
+      for (int i = 0; i < 3; ++i) draw();
       testhost::Canvas canvas((int)display.x, (int)display.y);
       canvas.render(ImGui::GetDrawData());
       pictures[odd] = canvas.pixels();
@@ -172,17 +175,19 @@ static void test_window_size() {
 
 // Everything at once, in every size: the foot whole, and inside the window; the page scrolls when it has to.
 static void test_buttons_in_sight() {
-  const char* const kFull[] = {"find", "files", "long-path", "old-saves", "every-tone", "status-warn", "launcher"};
+  const char* const kFull[] = {"missing", "damaged-game", "files", "in-place", "old-saves", "launcher"};
   for (const ImVec2 display : kDisplays)
     for (const TextSize size : kTextSizes) {
       std::vector<std::string> log;
-      testhost::SetupPages setup(log);
-      for (const char* word : kFull) setup.say(word);
+      testhost::SetupStand setup(log);
+      for (const char* word : kFull) CHECK(setup.say(word));
       const auto draw = [&] { setup.draw(display, font_for(display, size)); };
+      for (int i = 0; i < 2; ++i) frame(display, draw);
+      CHECK(setup.say("add-nothing"));   // and a line in the foot
       for (int i = 0; i < 4; ++i) frame(display, draw);
       CHECK(setup.all_buttons_seen());
-      CHECK(setup.focus() == "Play");
-      const char* const name = "Stand-in Game (test host) v0.1##setup";
+      CHECK(setup.focus() == "Install");
+      const char* const name = "Stand-in Game (test host) v0.1##setup_pages";
       const ImGuiWindow *const w = ImGui::FindWindowByName(name), *const page = child_of(name, "page"), *const foot = child_of(name, "foot");
       CHECK(w && page && foot);
       if (!w || !page || !foot) return;
@@ -190,8 +195,8 @@ static void test_buttons_in_sight() {
       CHECK(foot->Rect().Max.y <= w->Rect().Max.y && page->Rect().Max.y <= foot->Pos.y);
       CHECK(page->Scroll.y == 0.0f);   // a page comes up at its top
       // the first picture of a page with one row of buttons is right at once, also when the window or the text was another size
-      testhost::SetupPages done(log);
-      done.say("done");
+      testhost::SetupStand done(log);
+      done.say("damaged");
       frame(display, [&] { done.draw(display, font_for(display, size)); });
       CHECK(done.all_buttons_seen());
     }

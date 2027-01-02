@@ -35,7 +35,7 @@ struct Host {
   pmenu::Model model;
   std::unique_ptr<pmenu::IniFile> store;
   std::unique_ptr<pmenu::Menu> menu;
-  std::unique_ptr<SetupPages> setup;   // the made-up set-up window; there is no game and no menu while it is there
+  std::unique_ptr<SetupStand> setup;   // the set-up window; there is no game and no menu while it is there
   Texture icons;
   bool use_icons = true;
   bool pause_hook = false;        // give the menu the optional pause hook (set before build_menu)

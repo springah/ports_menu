@@ -1,72 +1,71 @@
-# The made-up set-up window: each page, with the pad and the keyboard through ImGui's own navigation, at the sizes that matter most.
+# The set-up window's pages over a made-up game: each page, with the pad and the keyboard through ImGui's own navigation, at the sizes
+# that matter most. (tests/setup_pages_tests.cpp goes through every state; here they are looked at.)
 size 1280 800
-setup find
-expect focus "Browse for a file..."
+setup first
+expect setup-page setup
+expect focus "Add a file..."
 expect buttons-seen yes
-shot find_first
+shot first
 # a disabled button is stepped over, a page's buttons and the foot's are one way
 press right
-expect focus "Browse for a folder..."
+expect focus "Add a folder..."
 press down
 expect focus "the path"
 press right
 expect focus "Add"
 press down
+press down
 expect focus "Quit"
 press left
 expect focus "Check for updates"
 press a
+expect setup-page updates
 expect focus "Back"
 shot updates_asking
 # B goes back, Escape too
 press b
-expect focus "Browse for a file..."
+expect setup-page setup
+expect focus "Add a file..."
+key DownArrow
 key DownArrow
 key DownArrow
 expect focus "Check for updates"
 key Enter
 expect focus "Back"
 key Escape
-expect focus "Browse for a file..."
+expect focus "Add a file..."
 
-# the cursor never starts on what replaces files
-setup updates newer
-expect focus "Back"
-expect buttons-seen yes
-shot updates_newer
-press left 2
-expect focus "Open the release page"
-press a
-expect log "setup: Open the release page"
-press left
-expect focus "Download and install"
-press a
-expect focus "Cancel"
-shot updates_download
-press b
-expect focus "Back"
+# a path is typed
+key DownArrow
+expect focus "the path"
+key Enter
+type "D:\Games\typed in"
+key Enter
+expect log "setup: added source D:\Games\typed in"
+shot first_typed
 
-# files are there: Play has the cursor, and the first press counts
-setup find files
-expect focus "Play"
-shot find_files
+# files are there: Install has the cursor, and the first press counts
+setup first files in-place
+expect focus "Install"
+shot files
 press a
+expect setup-page working
 expect focus "Cancel"
+frames 24
 shot working
-press a
-expect focus "Play"
-key RightArrow
-expect focus "Play from where it is"
-key Space
+setup-wait done
 expect focus "Play"
 shot done
 key RightArrow
+expect focus "Add more files"
+key LeftArrow
 key Enter
-expect focus "Play"
+expect setup-page finished
+expect log-count "setup: play from D:\Games\Stand-in\game" 1
 expect quit no
 
 # the list of files is one item; A goes into it, B out again; the small buttons take the cursor
-setup find files
+setup first files
 press up
 expect focus "the list"
 shot cursor_on_the_list
@@ -79,66 +78,106 @@ press up
 press left
 expect focus "the path"
 shot cursor_on_the_path
-press down
 
-# a page that is waiting: its upper half cannot be used, the cursor passes over it
-setup find files long-path busy
-expect focus "Play"
+# the system's own dialog is up: the page's upper half cannot be used, and comes back
+setup first files chooser-waits
+press up 2
+press up 2
+press up 2
+expect focus "Add a file..."
+press a
+expect log "setup: choose a file: Pick your Stand-in Game package (or an archive holding it)"
+shot choosing
+setup-say chooser-fails
 press up
-press up
-press up
-expect focus "the list"
-shot path_disabled
+press down
+expect log-count "setup: choose a file" 1
+shot choosing_failed
+
+# the other reasons for the window, and the page that offers no Play
+setup missing damaged-game old-saves
+shot missing
+setup new-files files game played-in-place
+expect focus "Add the new files"
+shot new_files
+setup first no-chooser
+shot first_no_chooser
+setup damaged
+expect setup-page damaged
+expect focus "Add your game files"
+shot damaged
+setup asked damaged-game
+shot asked_damaged
+
+# an install that fails, one that throws, and one that is cancelled
+setup first files install-fails
+press a
+setup-wait done
+expect focus "Add more files"
+shot done_failed
+setup first files install-throws
+press a
+setup-wait done
+expect log "setup: install finished: failed (The install stopped on an error: the disk is full)"
+setup first files install-stands
+press a
+frames 30
+press a
+setup-wait done
+expect log "setup: install finished: cancelled (Cancelled. Nothing was changed.)"
+expect focus "Add more files"
+press b
+expect setup-page setup
+expect focus "Install"
 
 # all there is, in the largest text: the page scrolls, the buttons stay
 text-size large
-setup find files long-path old-saves every-tone status-warn launcher
-frames 3
-expect focus "Play"
+setup new-files files game in-place old-saves launcher
+setup-say add-nothing
+expect focus "Install"
 expect buttons-seen yes
 expect page-at top
-shot full_larger
+shot full_large
 # into the page and back: its end is in sight after that
 press up
 press down
-expect focus "Play"
+expect focus "Install"
 frames 3
 expect buttons-seen yes
 expect page-at end
-shot full_larger_end
+shot full_large_end
 press up 2
 press up 2
 press up 2
 press up 2
 press up 2
 frames 3
-expect focus "Browse for a file..."
+expect focus "Add a file..."
 expect page-at top
-shot full_larger_top
-setup done failed
-expect focus "Add more files"
-expect buttons-seen yes
-shot done_failed_larger
 text-size normal
 
 # the other sizes
 size 1920 1080
-setup find files old-saves status-warn
+setup first files in-place old-saves
 expect buttons-seen yes
-shot find_1080
+shot files_1080
 size 3440 1440
-setup find files old-saves
+setup first files in-place old-saves
 expect buttons-seen yes
 expect page-at whole
-shot find_1440_wide
+shot files_1440_wide
 size 3840 2160
-setup find files old-saves status-warn
+setup first files in-place old-saves
 expect buttons-seen yes
-shot find_2160
+shot files_2160
 
-# the window goes and leaves nothing behind for the menu
+# the window goes in the middle of an install and leaves nothing behind, no thread and nothing of its look
 size 1280 800
+setup first files install-stands
+press a
+frames 10
 setup off
+expect log-count "a worker was left behind" 0
 open
 expect open yes
 expect focus list:Display

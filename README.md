@@ -208,6 +208,33 @@ if (pmenu::setup_button("Quit")) { /* ... */ }           // goes to the next lin
   cursor. If a host does not, or the item that had the cursor is gone, the first button of the foot gets it, so that the pad and the
   keyboard always reach the buttons.
 
+### Its pages
+
+`ports_menu/setup_pages.h` has the pages as well, for a game that runs from the player's own copy: Setup (what will be read, add a file
+or a folder, type a path), Working (the install, with Cancel), Done, Updates, and Damaged (why the game that is there does not
+start). `pmenu::SetupPages` draws them and keeps their state; it needs ImGui and the standard library.
+
+```cpp
+pmenu::SetupHost host;
+host.title = "A game v1.0";
+host.name = "A game";
+host.pick_font = ...;                       // as above
+host.install = [](const std::vector<std::filesystem::path>& from, bool no_copy, pmenu::SetupProgress& progress) {
+  // a worker thread: progress.line, item and fraction; stops when progress.cancel is true
+  return pmenu::SetupResult{...};
+};
+host.has_game = ...;  host.play = ...;  host.quit = ...;
+pmenu::SetupPages pages(std::move(host));
+// every frame: pages.draw(display_size); after "Play" pages.finished() is true
+```
+
+- What the game does not hand over is not there: no `choose`, no "Add a file..."; no `updates.check`, no Updates page.
+- Every sentence is in `SetupWords`, with a whole set to begin with. A game changes single ones; `{name}`, `{folder}` and the like are
+  filled in.
+- Everything is for the thread that draws, except `install`. When the pages go in the middle of it they set `cancel` and wait.
+- The updater is the game's. The pages ask it once a frame how it stands.
+- The pages say where the cursor is in every state, so the pad alone and the keyboard alone reach every button.
+
 ## Games on the ReXGlue SDK
 
 The folder `rexglue/` is a second, optional library, `ports_menu_rexglue`, for games built on that SDK. It has what such
@@ -294,7 +321,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 30".
+passed, 0 tests failed out of 31".
 
 ## The test host
 
@@ -324,11 +351,12 @@ stand-in game running on behind the menu), `extras on|off` (builds it again with
 the window mode has it, a script starts without), `theme light|default` (builds it again with a
 host's own colours, or the library's), `text-size tiny|small|normal|large`,
 `rows same|lower` (builds it again: whether the rows of small text are lower), `status <text>`, `click <x> <y> [right]`,
-`setup <word>...` (a made-up set-up window comes up in place of the game: `find`, `working`, `done` or `updates`, and what is on it, the words
-are in `testhost/setup_window.cpp`; `setup off` ends it), `setup-say <word>...` (in the one that is up),
+`setup <word>...` (the set-up window of a made-up game comes up in place of it: `first`, `working`, `done`, `updates` or `damaged`, and what
+is on it, the words are in `testhost/setup_window.cpp`; `setup off` ends it), `setup-say <word>...` (in the one that is up),
+`setup-wait <page>` (until it is there: the made-up install has a thread of its own), `type <text>` (into the box with the keyboard),
 `mark` (remembers the tick and the settings file),
 `shot <name>`, and `expect` (open, paused, owns, draws, quit, value, shown, applied, focus, waiting, status, ticks-same,
-ticks-moved, game-input, ini, file-has, file-same, log, log-count, buttons-seen, page-at).
+ticks-moved, game-input, ini, file-has, file-same, log, log-count, buttons-seen, page-at, setup-page).
 
 In the test host F7 is the second key (Achievements) and F8 earns the next award, also while the list is up. Some
 awards have a second line. Updates has a page that asks and a made-up download with a progress row (Check now, then

@@ -48,16 +48,17 @@ shot w2160_small
 close
 size 1280 800
 text-size tiny
-setup find files long-path old-saves every-tone status-warn launcher
-expect focus "Play"
+setup new-files files game in-place old-saves launcher
+setup-say add-nothing
+expect focus "Install"
 expect buttons-seen yes
 shot setup_tiny_full
-setup find
+setup first
 expect buttons-seen yes
 expect page-at whole
 shot setup_tiny
 text-size small
-setup find
+setup first
 expect buttons-seen yes
 expect page-at whole
 shot setup_small
