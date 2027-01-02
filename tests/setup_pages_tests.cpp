@@ -645,11 +645,46 @@ static void test_worker() {
       draw(1);
       ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
       draw(after);
+      g_about = std::to_string(after) + " pictures into the install";
+      CHECK(stand.page() == "working" && !stand.worker_gone());   // one was begun, and it runs
     }
     picture([](ImVec2, ImFont*) {});
     CHECK(std::count(log.begin(), log.end(), "setup: a worker was left behind") == 0);
   }
+  g_about.clear();
+  {   // one that says a lot and is through without waiting for a picture: its result is taken whole
+    constexpr int kLines = 250;
+    bool remembered = false;
+    SetupHost host;
+    host.title = "Quick";
+    host.auto_source = "anything";
+    host.stay_on_result = true;
+    host.install = [](const std::vector<std::filesystem::path>&, bool, SetupProgress& progress) {
+      SetupResult result;
+      for (int i = 1; i <= kLines; ++i) {
+        progress.line("line " + std::to_string(i));
+        progress.fraction(float(i) / kLines);
+        result.lines.push_back({Tone::Normal, "result " + std::to_string(i)});
+      }
+      result.kind = SetupResult::Kind::Ok;
+      result.remember = SetupResult::Remember::Clear;
+      return result;
+    };
+    host.has_game = [](const std::filesystem::path&) { return true; };
+    host.play = [](const std::filesystem::path&) {};
+    host.remember_game = [&](const std::filesystem::path& root) { remembered = root.empty(); };
+    SetupPages pages(std::move(host));
+    const auto draw = [&](ImVec2 display, ImFont*) { pages.draw(display); };
+    for (int i = 0; i < 2000 && pages.page() != SetupPages::Page::Done; ++i) {
+      picture(draw);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    picture(draw, true);
+    CHECK(pages.page() == SetupPages::Page::Done && remembered && g_text.find("Ready to play.") != std::string::npos);
+    CHECK(g_text.find("result " + std::to_string(kLines)) != std::string::npos);
+  }
   // A worker that does not wait for the pictures and talks all the time, and hosts that answer with nothing: cancelled, or let go of.
+  // Every fourth round is let go of when the worker is surely inside, the others as it comes, also before it has begun.
   for (int round = 0; round < 40; ++round) {
     std::atomic<int> inside{0}, lines{0};
     SetupHost host;
@@ -672,6 +707,10 @@ static void test_worker() {
     host.log = [&](const std::string& line) { said.push_back(line); };
     auto pages = std::make_unique<SetupPages>(std::move(host));
     for (int i = 0; i < 3 + round % 7; ++i) picture([&](ImVec2 display, ImFont*) { pages->draw(display); });
+    if (round % 4 == 0) {
+      for (int i = 0; i < 2000 && inside == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      CHECK(inside == 1);
+    }
     if (round % 2) {
       ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
       for (int i = 0; i < 2000 && pages->page() != SetupPages::Page::Done; ++i) {

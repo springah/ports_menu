@@ -144,6 +144,7 @@ if(PMENU_BUILD_TESTHOST)
   add_test(NAME overlay_menu COMMAND pmenu_overlay_menu_tests)
   add_test(NAME setup_look COMMAND pmenu_setup_look_tests)
   add_test(NAME setup_pages COMMAND pmenu_setup_pages_tests)
+  set_tests_properties(setup_pages PROPERTIES TIMEOUT 180)   # an install that is not told to stop is waited for for ever
   file(GLOB host_scripts "${CMAKE_CURRENT_SOURCE_DIR}/testhost/scripts/*.txt")
   foreach(s ${host_scripts})
     get_filename_component(name "${s}" NAME_WE)
