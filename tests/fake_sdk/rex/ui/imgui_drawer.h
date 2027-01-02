@@ -32,6 +32,7 @@ class ImGuiDrawer : public WindowInputListener {
     GetIO().DisplaySize = fake_display;
     GetIO().DeltaTime = seconds;
     fake_drawing = true;
+    Navigate();
     ImGui::NewFrame();
     for (ImGuiDialog* dialog : std::vector<ImGuiDialog*>(dialogs_)) dialog->Draw();
     ImGui::Render();
@@ -41,7 +42,20 @@ class ImGuiDrawer : public WindowInputListener {
   ImVec2 fake_display = ImVec2(1280, 720);
   bool fake_drawing = false;   // inside the overlay's pass
 
+  Window* window() const { return window_; }
+
  private:
+  // ImGui's navigation is on while a dialog asks for it.
+  void Navigate() {
+    int wanted = 0;
+    for (const ImGuiDialog* dialog : dialogs_) {
+      if (dialog->WantsGamepadNavigation()) wanted |= ImGuiConfigFlags_NavEnableGamepad;
+      if (dialog->WantsGamepadNavigation() && dialog->WantsKeyboardNavigation()) wanted |= ImGuiConfigFlags_NavEnableKeyboard;
+    }
+    if (wanted != 0) GetIO().BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    GetIO().ConfigFlags = (GetIO().ConfigFlags & ~(ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_NavEnableKeyboard)) | wanted;
+  }
+
   Window* window_;
   size_t z_order_;
   std::vector<ImGuiDialog*> dialogs_;
@@ -49,6 +63,9 @@ class ImGuiDrawer : public WindowInputListener {
 
 inline ImGuiDialog::ImGuiDialog(ImGuiDrawer* drawer) : drawer_(drawer) { drawer_->AddDialog(this); }
 inline ImGuiDialog::~ImGuiDialog() { drawer_->RemoveDialog(this); }
-inline void ImGuiDialog::Draw() { OnDraw(drawer_->GetIO()); }
+inline void ImGuiDialog::Draw() {
+  OnDraw(drawer_->GetIO());
+  if (close_pending_) delete this;
+}
 
 }  // namespace rex::ui

@@ -234,6 +234,8 @@ pmenu::SetupPages pages(std::move(host));
 - Everything is for the thread that draws, except `install`. When the pages go in the middle of it they set `cancel` and wait.
 - The updater is the game's. The pages ask it once a frame how it stands.
 - The pages say where the cursor is in every state, so the pad alone and the keyboard alone reach every button.
+- A program that is asked to end while an update replaces its files has to wait for that: `will_close(true)`, then `exchange()`, whose
+  comment has the rule. It waits for nothing else.
 
 ## Games on the ReXGlue SDK
 
@@ -242,9 +244,9 @@ games need around the menu and would otherwise each keep a copy of. The first li
 is not on the SDK never builds it.
 
 The SDK is the fork at https://github.com/springah/rexglue-sdk, branch `unified/main` (not its default branch, and not the
-original rexglue-sdk, which lacks calls this part needs). All of `rexglue/`, the steering wheel pages too, compiles against
-its commit `091b21b`. Without the wheel pages the older `2d9d501` is enough. The SDK brings its own Dear ImGui and SDL3 as
-submodules.
+original rexglue-sdk, which lacks calls this part needs). All of `rexglue/` but the set-up window, the steering wheel pages too,
+compiles against its commit `091b21b`; the set-up window needs `c188d9d`. Without the wheel pages the older `2d9d501` is enough.
+The SDK brings its own Dear ImGui and SDL3 as submodules.
 
 | Header (`ports_menu_rexglue/`) | What it has |
 |---|---|
@@ -254,6 +256,7 @@ submodules.
 | `keys_page.h` | the keyboard keys page over the `keybind_*` cvars, and the SDK's names for keys |
 | `achievements_page.h` | the list the SDK's AchievementManager keeps, with the icons the game hands over for the unlock notice (`OverlayHost::achievement_icon`) |
 | `wheel_pages.h` | the steering wheel pages over the SDK's `wheel_*` settings: the settings, pedals and buttons set by pressing them, up to four buttons for one action, live readings, a force test. A game leaves rows out and gives its own words. Built with `PMENU_REXGLUE_WHEEL` |
+| `setup_dialog.h` | the set-up window of `setup_pages.h` on the SDK's overlay, before the game runs: see below. Built with `PMENU_REXGLUE_SETUP` |
 | `updates_page.h` | "Check now" and what follows; how to ask, install and open a page is the host's |
 | `window_size.h` | a window size that works on the running game |
 | `input_reader.h` | keyboard, mouse and pads as the menu reads them, and the test script |
@@ -292,6 +295,53 @@ SDK does. The steering wheel pages need more of it, so they are only built for a
 `GetWheelSetupInfo`, `WheelCaptureStart`, `WheelCapturePoll`, `WheelCaptureCancel`, `GetWheelFFTestInfo` and `WheelFFTest`.
 Several buttons for one action need `kWheelButtonsPerName` and `WheelSetupInfo::buttons_held` as well.
 
+### The set-up window
+
+Before the game runs nothing presents, so a game that draws the overlay itself has to show the window's pictures. `SetupFrames` asks
+for them, with the SDK's `UiTicker`, and makes the window's dialog once a picture has been shown. The game sets `PMENU_REXGLUE_SETUP`
+to `ON` before it adds this library (the SDK has to have `rex/ui/ui_ticker.h`), and writes:
+
+```cpp
+#include <ports_menu_rexglue/setup_dialog.h>
+
+pmenu::rexglue::SetupFrames setup_frames_;   // a member of the app
+
+// where the SDK asks for the paths (OnFinalizePaths), when the set-up window is to come up; the window and the drawer are there
+pmenu::SetupHost host;
+// ... title, words, sources, install and so on: ports_menu/setup_pages.h
+host.quit = [this] { RequestQuit(); };
+host.play = [this, resume, defaults](const std::filesystem::path& root) {
+  auto paths = defaults;
+  if (!root.empty()) paths.game_data_root = root;
+  app_context().CallInUIThreadDeferred([this, resume, paths] {   // not from in here: the overlay is being drawn
+    renderer::PresentOverlayOnly();   // the dialog has gone: the window is clear while the game loads
+    setup_frames_.Stop();
+    resume(paths);
+  });
+};
+setup_frames_.Start(app_context(), overlay_drawer, std::move(host),
+    [this] {
+      // what the game's own hooks would do before a picture, such as telling the renderer which display the window is on; then
+      return renderer::PresentOverlayOnly();   // the drawer's Draw on a cleared window, presented; false: nothing was shown
+    },
+    [](pmenu::SetupHost&& host) { host.play({}); });   // no picture could be shown: start as without a set-up window
+return std::nullopt;
+
+// what the app hears from its window; pages() is null while there are none
+if (auto* pages = setup_frames_.pages()) pages->add_source(event.filename());   // OnFileDrop
+if (auto* pages = setup_frames_.pages()) pages->look_again();                   // it has the focus again
+
+// first thing in the app's destructor
+setup_frames_.Stop();
+```
+
+- `show_frame`, the first function, calls the drawer's `Draw` even while the overlay has no dialog: with the first picture the SDK
+  uploads the font.
+- The second one is called when no picture could be shown 300 times in a row, about five seconds, once and with the frames stopped.
+- Where the SDK has a presenter of its own, no frames are needed: `new pmenu::rexglue::SetupDialog(drawer, std::move(host))`. The dialog
+  that is up is `SetupDialog::Current()` then.
+- On the way out the program asks the same `pages()`: `will_close(true)`, then `exchange()`.
+
 ## Building
 
 The library compiles against the host's Dear ImGui, 1.92.3 or later: its folder (`PMENU_IMGUI_DIR`), or, in a game's own CMake
@@ -321,7 +371,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 31".
+passed, 0 tests failed out of 32".
 
 ## The test host
 
@@ -334,9 +384,10 @@ passed, 0 tests failed out of 31".
 
 Scripted mode feeds the library's own input structures and draws each picture with a small software renderer, so it
 needs no GPU and sends nothing to any window. (Of `rexglue/` only the ini editing,
-the store, the settings of `common_settings.h`, the wheel pages and the menu's dialog on the overlay with its notices and the achievements page are
-tested here, all but the ini editing over a stand-in for the SDK calls they make (`tests/fake_sdk`), in which the window, the renderer and the UI thread are all on one
-thread: it shows what is done, not how the real ones fit together in time. The rest needs the SDK and has been tried in the
+the store, the settings of `common_settings.h`, the wheel pages, the set-up window's dialog and frames, and the menu's dialog on the
+overlay with its notices and the achievements page are tested here, all but the ini editing over a stand-in for the SDK calls they
+make (`tests/fake_sdk`), in which the window, the renderer and the UI thread are all on one thread: it shows what is done, not how the
+real ones fit together in time. No game uses the set-up window's part yet. The rest needs the SDK and has been tried in the
 two games that use it: by script, on Windows, and one of them on Linux with a software renderer and on a Steam Deck in
 Desktop Mode. Never by hand or with a real pad or wheel.
 The wheel pages were tried by script in both games after they came here, with stand-in wheels.)
