@@ -1,6 +1,6 @@
 /**
  * @file        sha1.h
- * @brief       SHA-1 for the console-install hash tree (game_source.cpp). Written for these ports (BSD 3-Clause).
+ * @brief       SHA-1 for the console-install hash tree (game_source.cpp). From an earlier port by the same author (BSD 3-Clause).
  *
  * The SDK vendors SHA-256 only; the Xbox 360's SVOD containers chain SHA-1 digests. Straight FIPS 180-1, no table.
  */

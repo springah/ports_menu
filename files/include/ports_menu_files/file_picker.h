@@ -2,7 +2,7 @@
  * @file        file_picker.h
  * @brief       The OS's own open-file / open-folder dialog for the set-up wizard.
  *
- * Written for these ports (BSD 3-Clause), Windows part only. IFileOpenDialog on a thread of its own
+ * From an earlier port by the same author (BSD 3-Clause), Windows part only. IFileOpenDialog on a thread of its own
  * (file_picker.cpp). The SDK's SDL3 is built without its dialog subsystem, so the wizard goes to the OS directly.
  * Poll() answers on the UI thread; a picker that is still open answers kPending.
  */

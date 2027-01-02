@@ -1,6 +1,6 @@
 /**
  * @file        file_picker_impl.h
- * @brief       FilePicker's private state (see file_picker.cpp). Written for these ports (BSD 3-Clause).
+ * @brief       FilePicker's private state (see file_picker.cpp). From an earlier port by the same author (BSD 3-Clause).
  */
 #pragma once
 

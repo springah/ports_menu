@@ -1,7 +1,7 @@
 /**
  * @file        file_picker.cpp
  * @brief       Windows: IFileOpenDialog on its own thread. Other platforms: always kFailed (type the path).
- *              Written for these ports (BSD 3-Clause).
+ *              From an earlier port by the same author (BSD 3-Clause).
  */
 #include "ports_menu_files/file_picker.h"
 #include "file_picker_impl.h"
