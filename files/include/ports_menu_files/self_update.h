@@ -34,7 +34,9 @@
  *             files, saves or Config::keep. Cut off on the way, the next start goes on with it, because the exchange's own list is
  *             removed last, as ever. When it cannot be done (the folder cannot be written to, a file is in its place, a folder of that
  *             name is somebody else's, a file is held), the update is done all the same, the old files go as without it, and the
- *             log says so; there may be no previous version then. Nothing here reads the folder to put an exchange right.
+ *             log says so; there may be no previous version then. A file of somebody else's in the folder is never removed or written
+ *             over; the folder then keeps its list, if need be an empty one, by which the next update knows it for its own. Nothing
+ *             here reads the folder to put an exchange right.
  *   (lock)    Install, FinishInterrupted and CleanUp hold _update_lock open while they work; it goes with the process.
  *             A copy that starts meanwhile waits for it, 15 s at most, and touches nothing. Install holds it from before
  *             the download: a copy that starts during a slow one gives up after those 15 s and says so. A second Install at

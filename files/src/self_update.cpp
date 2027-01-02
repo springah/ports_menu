@@ -979,7 +979,13 @@ void KeepPrevious(const std::filesystem::path& exe_dir, const SwapRecord& record
     std::error_code ec;
     return fs::is_directory(path, ec) && fs::is_empty(path, ec) && !ec && fs::remove(path, ec);
   };
-  // Removes what a list names, the program first (the likeliest to be held), its empty folders and, when all of that is gone, the list.
+  // The list is also the mark that the folder is the updater's. So it is written over and never taken away, unless the folder goes too: a
+  // file of somebody else's may stay in there, and without the mark that folder would be taken for his, at every update from then on.
+  const auto write_list = [&list](const std::string& all) {
+    Writable(list);
+    return WriteFlushed(list, all);
+  };
+  // Removes what a list names, the program first (the likeliest to be held), and its empty folders.
   const auto clear = [&](const SwapRecord& of) {
     for (auto f = of.files.rbegin(); f != of.files.rend(); ++f) {
       if (!f->replaces) {
@@ -993,14 +999,26 @@ void KeepPrevious(const std::filesystem::path& exe_dir, const SwapRecord& record
         up = up.parent_path();
       }
     }
-    return Patiently([&list] { return RemoveFile(list); });
+    return true;
+  };
+  // Nothing of any version is left in the folder: it goes, or keeps an empty list as its mark.
+  const auto let_go = [&] {
+    std::error_code ec;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+      if (it->path() != list) {
+        write_list("");
+        return;
+      }
+    }
+    RemoveFile(list);
+    remove_empty(folder);
   };
   const auto could_not = [&log, &name](const std::string& why) {
     log = "; the version before could not be kept in " + name + " (" + why + ")";
   };
   const SwapRecord there = ReadSwapRecord(list);
   std::error_code ec;
-  // A file, or a folder with things in it that no update has put there?
+  // A file, or a folder with things in it and without the mark: not the updater's.
   if (!there.there && Exists(folder) && (!fs::is_directory(folder, ec) || !fs::is_empty(folder, ec))) {
     could_not("something else has that name");
     return;
@@ -1010,14 +1028,20 @@ void KeepPrevious(const std::filesystem::path& exe_dir, const SwapRecord& record
       could_not("the one from the update before it is in use: " + Reason());
       return;
     }
+    for (const SwapFile& f : record.files) {
+      if (f.replaces && Exists(kept(f))) {  // no update has put it there: nobody's file is written over
+        could_not("there is a " + f.name + " in it that is not from an update");
+        let_go();
+        return;
+      }
+    }
     fs::create_directories(folder, ec);
     if (ec) {
       t_reason = DWORD(ec.value());
     }
-    if (ec || !WriteFlushed(list, text)) {
+    if (ec || !write_list(text)) {
       could_not(Reason());
-      RemoveFile(list);
-      remove_empty(folder);
+      let_go();
       return;
     }
   }
@@ -1044,8 +1068,9 @@ void KeepPrevious(const std::filesystem::path& exe_dir, const SwapRecord& record
       }
     }
     could_not(f.name + ": " + Reason());
-    clear(record);  // no half a version
-    remove_empty(folder);
+    if (clear(record)) {  // no half a version
+      let_go();
+    }  // else the list stays as it is: it names what the next update has to remove
     return;
   }
   log = "; v" + Number(record.old_version) + " is kept in " + name;

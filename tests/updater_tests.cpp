@@ -1457,6 +1457,35 @@ static void keep_previous(const fs::path& work) {
     CHECK(has(in, "docs/mine.txt", "his") && in.size() == 7 && !in.count("docs/gone.txt") && !in.count("part_gone.dll"));
   }
   {
+    Install it(work, server, "somebody's file in the folder, and then a move that fails: the next update keeps its version again");
+    it.keeps = true;
+    earlier_backup(it.dir);
+    write(it.dir / kPrevious / "run.log", "his");
+    CHECK(it.install().ok);
+    Held other(it.dir / "part_b.dll.old");
+    CHECK_HAS(it.start("9.9.9").log, "could not be kept in \"previous version\" (part_b.dll: is another program using it?)");
+    other.let_go();
+    CHECK((apart(it.dir).first == Folder{{"run.log", "his"}, {"_update_previous.txt", ""}}));  // nothing of a version, and the mark
+    for (const auto& [name, data] : version_files("old")) {  // and the next update
+      write(it.dir / name, data);
+    }
+    fs::remove(it.dir / "part_new.dll");
+    CHECK(it.start("1.0.0").log.empty() && it.install().ok && it.start("9.9.9").log == kept_log);
+    CHECK(read(it.dir / kPrevious / "run.log") == "his");
+    fs::remove(it.dir / kPrevious / "run.log");
+    CHECK(kept_is(it.dir, "old", "new"));
+  }
+  {
+    Install it(work, server, "somebody's file where an old one would go: it is not written over, and the log names it");
+    it.keeps = true;
+    earlier_backup(it.dir);
+    write(it.dir / kPrevious / "part_a.dll", "his");
+    CHECK(it.install().ok);
+    CHECK(it.start("9.9.9").log ==
+          whole_log + "; the version before could not be kept in \"previous version\" (there is a part_a.dll in it that is not from an update)");
+    CHECK((apart(it.dir).first == Folder{{"part_a.dll", "his"}, {"_update_previous.txt", ""}}) && left_over(apart(it.dir).second).empty());
+  }
+  {
     Install it(work, server, "the one from before is in use: it stays whole");
     it.keeps = true;
     const Folder before = earlier_backup(it.dir);
