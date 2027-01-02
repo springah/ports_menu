@@ -11,6 +11,8 @@ namespace {
 
 using Status = UpdateAnswer::Status;
 
+const char* const kAtStart = "updates_page_check_at_start";   // the switch's setting: no key, so no store ever has it
+
 // Lives as long as the page, that is, the menu: closing and opening it neither loses the answer nor asks again.
 struct Updates {
   Menu& menu;
@@ -32,6 +34,33 @@ struct Updates {
     pending = nullptr;
     answered = true;
     REXLOG_WARN("menu: update check: {}", answer.message);
+  }
+
+  bool has_switch() const { return host.check_at_start && host.set_check_at_start; }
+
+  // An on/off row is a row of a setting. This one's value is the game's: see at_start.
+  void add_switch() {
+    if (!has_switch() || menu.model().find(kAtStart) != nullptr) return;   // there already: the page is made a second time
+    Setting s;
+    s.id = kAtStart;
+    s.label = "Check at every start";
+    s.help = "Asks " + host.service + " once at each start, for 3 seconds at most. Off: only when you press Check now.";
+    s.kind = Kind::Toggle;
+    s.fallback = "true";
+    s.apply = [set = host.set_check_at_start](const std::string& value) {
+      REXLOG_WARN("menu: the check for a newer release at every start is now {}", value == "true" ? "on" : "off");
+      set(value == "true");
+    };
+    menu.model().add(std::move(s));
+    at_start();
+  }
+
+  // Whether the game checks at every start; the row shows what the game says.
+  bool at_start() {
+    if (!has_switch()) return false;
+    const bool on = host.check_at_start();
+    if (menu.model().get_bool(kAtStart) != on) menu.model().adopt(kAtStart, on ? "true" : "false");
+    return on;
   }
 
   std::string with_tag(std::string text) const {
@@ -69,17 +98,20 @@ std::unique_ptr<Page> confirm_page(const std::shared_ptr<Updates>& u) {
 
 std::vector<Row> make_rows(const std::shared_ptr<Updates>& u) {
   u->poll();
+  const bool at_start = u->at_start();
   const bool newer = u->answered && u->answer.status == Status::Newer;
   std::vector<Row> rows;
   rows.push_back(Row::text("This version", [u] { return "v" + u->host.version; }));
   rows.push_back(Row::action("Check for updates", "Check now", [u] { u->ask(); }));
   const size_t check_row = rows.size() - 1;
+  if (u->has_switch()) rows.push_back(Row::setting(kAtStart));   // above all that comes and goes with an answer
   if (u->pending) {
     rows.push_back(Row::text("Newest release", [u] { return "Asking " + u->host.service + "..."; }, Tone::Dim));
     return rows;
   }
   if (!u->answered) {
-    rows[check_row].help = "Asks " + u->host.service + " for the newest release. Nothing is asked until you press it.";
+    rows[check_row].help = "Asks " + u->host.service + " for the newest release.";
+    if (!at_start) rows[check_row].help += " Nothing is asked until you press it.";
     return rows;
   }
   // The answer's whole sentence is the help of the row the cursor is on; the row below has the short of it.
@@ -117,6 +149,7 @@ std::vector<Row> make_rows(const std::shared_ptr<Updates>& u) {
 
 std::unique_ptr<Page> MakeUpdatesPage(Menu& menu, std::string title, UpdatesHost host) {
   const auto u = std::shared_ptr<Updates>(new Updates{menu, std::move(host), {}, {}});
+  u->add_switch();
   return std::make_unique<RowsPage>(std::move(title), [u] { return make_rows(u); });
 }
 

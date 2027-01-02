@@ -263,7 +263,7 @@ The SDK brings its own Dear ImGui and SDL3 as submodules.
 | `achievements_page.h` | the list the SDK's AchievementManager keeps, with the icons the game hands over for the unlock notice (`OverlayHost::achievement_icon`) |
 | `wheel_pages.h` | the steering wheel pages over the SDK's `wheel_*` settings: the settings, pedals and buttons set by pressing them, up to four buttons for one action, live readings, a force test. A game leaves rows out and gives its own words. Built with `PMENU_REXGLUE_WHEEL` |
 | `setup_dialog.h` | the set-up window of `setup_pages.h` on the SDK's overlay, before the game runs: see below. Built with `PMENU_REXGLUE_SETUP` |
-| `updates_page.h` | "Check now" and what follows; how to ask, install and open a page is the host's |
+| `updates_page.h` | "Check now" and what follows; how to ask, install and open a page is the host's. For a game that also checks at every start it has the switch "Check at every start" (`check_at_start` and `set_check_at_start`, both or none); the check itself and the place the switch is kept are the game's |
 | `window_size.h` | a window size that works on the running game |
 | `input_reader.h` | keyboard, mouse and pads as the menu reads them, and the test script |
 | `ini_edit.h` | one key of an ini file changed in place, by the rules the ports read theirs with |
@@ -487,7 +487,7 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 42" (38 on Linux, where the updater installs nothing).
+passed, 0 tests failed out of 43" (39 on Linux, where the updater installs nothing).
 
 The tests of the updater take a few minutes. They reach nobody: a small server inside the test program, on
 `127.0.0.1`, stands in for GitHub, and the program folder they update is made up. Not tested are GitHub itself, a real game, a

@@ -1,5 +1,6 @@
-// A page that looks for a newer release when a button is pressed, and only then. How to ask, to install and to open a page is
-// the host's: this knows no address and no updater.
+// A page that looks for a newer release when a button is pressed. It asks nobody by itself; a game that checks at every start as
+// well does that on its own, and can have the switch for it here. How to ask, to install and to open a page is the host's: this
+// knows no address, no updater and no settings file.
 #pragma once
 
 #include <functional>
@@ -35,9 +36,14 @@ struct UpdatesHost {
   std::function<bool(const std::string& url)> open_page;   // in a browser. Null: only the address is shown (there may be no
                                                            // browser, or it would open behind the game)
   bool pretend = false;           // a run nobody watches: open_page is not called, only logged
+  // The check at every start, where the game has one. Both set: the page shows the switch. Either null: no such row.
+  // The getter is asked every frame the page is shown, and has the new value as soon as the other one returns. That one is
+  // called for "Undo changes" too, and for a reset of all settings, which switches the check on. Both on the thread that draws.
+  std::function<bool()> check_at_start;            // what the switch says now
+  std::function<void(bool)> set_check_at_start;    // the game keeps it (its settings file)
 };
 
-// `menu` outlives the page.
+// `menu` outlives the page. Its model keeps `set_check_at_start`, in a setting of its own that is in no file.
 std::unique_ptr<Page> MakeUpdatesPage(Menu& menu, std::string title, UpdatesHost host);
 
 }  // namespace pmenu::rexglue
