@@ -366,6 +366,47 @@ replaced. The game calls `FinishInterrupted` and then `CleanUp` at its start, be
 `HoldExit` before it ends. Where an exchange ends half done and cannot be put right, `FinishInterrupted` says so and the game must
 not go on.
 
+With `Config::keep_previous` the version before is not removed after an update: its files go into the folder `previous version` beside
+the program. It is always one version, and never game files, saves or settings. When that cannot be done the update counts all the same.
+
+### A check at every start
+
+`StartCheck` asks once whether there is a newer full release and has three seconds for all of it, whatever the network does. Only a
+newer release is worth a word to the player; everything else is one line in the log. The game begins it early, right after `CleanUp`
+and its own settings:
+
+```cpp
+pmenu::update::StartCheck start_;            // a member; as it is, it asks nobody (the player has switched the check off)
+
+pmenu::update::StartOptions options;
+options.skip = skip_version;                 // what the game wrote down when the player pressed "Skip this version"
+options.log = [](const std::string& line) { ... };
+start_ = pmenu::update::StartCheck(config, options);
+
+// where the game would go straight in: as long as Look() says kWaiting, come back a moment later (or call Wait(), which blocks)
+using Found = pmenu::update::StartCheck::Found;
+if (start_.Look() == Found::kNewer) { ... }  // the set-up window, with host.reason = pmenu::SetupReason::Update; else into the game
+
+// for the set-up window, whatever it is up for
+host.updates.at_start = [this](pmenu::SetupRelease& release) {
+  const Found found = start_.Look();
+  if (found == Found::kWaiting) return false;
+  release = ...;                             // start_.release(), as in `checked`
+  release.skipped = found == Found::kSkipped;
+  return true;
+};
+host.updates.skip = [](const std::string& tag) { ... };   // into the game's settings file
+host.updates.keeps_previous = config.keep_previous;
+```
+
+- The window then opens on the question "Yes, update", "Not now", "Skip this version". After a yes the new version starts by itself.
+- The answer is not asked for a second time: the page Updates shows what the start found.
+- Where nothing is installed by itself (Linux, macOS) there is no question and no reason to wait. The game looks at `start_` while it
+  runs and shows `pmenu::setup_update_notice(tag, version)` with `Menu::notice`.
+- A game that does this has to say so in its own README: that it asks GitHub once at each start, that it gives up after three seconds,
+  and how to switch that off. The switch is the game's: it makes no `StartCheck` with arguments then. A run that nobody watches, and
+  one that a launcher updates, should not ask either.
+
 It is under this library's licence and has no code of anybody else's in it. What it uses of others (Windows' HTTP and
 checksum calls and its `tar.exe`, `curl` on Linux and macOS) is part of the system, and nothing of it is shipped.
 
@@ -398,11 +439,11 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 39" (36 on Linux, where the updater installs nothing).
+passed, 0 tests failed out of 42" (38 on Linux, where the updater installs nothing).
 
-The tests of the updater take about a minute and a half. They reach nobody: a small server inside the test program, on
+The tests of the updater take a few minutes. They reach nobody: a small server inside the test program, on
 `127.0.0.1`, stands in for GitHub, and the program folder they update is made up. Not tested are GitHub itself, a real game, a
-real power cut, a disk without second names (only its steps, by a switch), and the window of the file chooser.
+real power cut, a full disk, a disk without second names (only its steps, by a switch), and the window of the file chooser.
 
 ## The test host
 
