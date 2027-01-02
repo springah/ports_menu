@@ -31,6 +31,9 @@
 #else
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 namespace fs = std::filesystem;
@@ -276,6 +279,26 @@ static void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(
 // waits for the request itself, whose own limits are 10 to 15 s for each step, or for a server that never ends.
 static const int kTolerance = 2000;
 
+#ifndef _WIN32
+// Where this program is; "" when the system does not say.
+static std::string self_path() {
+#ifdef __APPLE__
+  std::string path(1024, '\0');
+  uint32_t size = static_cast<uint32_t>(path.size());
+  if (_NSGetExecutablePath(path.data(), &size) != 0) {  // too short: `size` now says how much it takes
+    path.assign(size, '\0');
+    if (_NSGetExecutablePath(path.data(), &size) != 0) {
+      return {};
+    }
+  }
+  return path.c_str();  // up to its end, not the whole buffer
+#else
+  std::error_code ec;
+  return fs::read_symlink("/proc/self/exe", ec).string();
+#endif
+}
+#endif
+
 // This test program once more, as a process of its own. Answers with its exit code; `ms` is how long it lived.
 static int run_self(const std::string& what, const std::string& how, int& ms) {
   const auto from = Clock::now();
@@ -299,7 +322,11 @@ static int run_self(const std::string& what, const std::string& how, int& ms) {
     CloseHandle(process.hProcess);
   }
 #else
-  const std::string self = fs::read_symlink("/proc/self/exe").string();
+  const std::string self = self_path();
+  if (self.empty()) {
+    std::printf("  this program cannot find out where it is itself, and so cannot start itself\n");
+    return code;  // no child's: the caller's CHECK fails
+  }
   const pid_t child = fork();
   if (child == 0) {
     execl(self.c_str(), self.c_str(), what.c_str(), how.c_str(), static_cast<char*>(nullptr));
