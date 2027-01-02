@@ -594,6 +594,26 @@ static void test_vanished_buttons() {
       pages.look_again();
       CHECK(asked == (damaged ? 2 : 1) && pages.page() == SetupPages::Page::Setup);
     }
+    {   // a host that cannot say whether the files are whole: coming back to the window does not take the reason away
+      std::vector<std::string> lines;
+      SetupHost host;
+      host.title = "No second look";
+      host.reason = SetupReason::Asked;
+      host.damaged = "One of its files is damaged.";
+      host.has_game = [](const std::filesystem::path&) { return true; };
+      host.why_not = [](const std::filesystem::path&) { return std::string("One of its files is damaged."); };
+      host.play = [](const std::filesystem::path&) {};
+      host.log = [&lines](const std::string& line) { lines.push_back(line); };
+      SetupPages pages(std::move(host));
+      for (int i = 0; i < 3; ++i) picture([&](ImVec2 display, ImFont*) { pages.draw(display); });
+      CHECK(pages.page() == SetupPages::Page::Damaged);
+      pages.look_again();
+      for (int i = 0; i < 3; ++i) picture([&](ImVec2 display, ImFont*) { pages.draw(display); });
+      CHECK(pages.page() == SetupPages::Page::Damaged);
+      bool said_whole = false;
+      for (const std::string& line : lines) said_whole = said_whole || line.find("whole again") != std::string::npos;
+      CHECK(!said_whole);
+    }
     Run drop({"damaged"});   // a file dropped there goes onto the list
     drop.say({"add"});
     drop.frames(4);

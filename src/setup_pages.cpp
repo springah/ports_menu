@@ -320,6 +320,9 @@ struct SetupPages::Impl {
 
   void look_again() {
     if (finished || whole || worker.joinable() || installing || files_changed) return;
+    // A host without `whole` cannot say that the files are all right again, and look_at_game would take the game's being there for
+    // that: the page Damaged stays with its reason until the player leaves it. From Setup, "Play" asks `why_not` anew.
+    if (page == Page::Damaged && !host.whole) return;
     look_at_game();
     if (!whole) return;
     log("the game's files are whole again");
