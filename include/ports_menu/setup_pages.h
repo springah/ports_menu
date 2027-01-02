@@ -352,8 +352,14 @@ class SetupPages {
   // GoesOn the wish to end is over as well, and the next one is asked about anew: so the second "Quit" always ends the program, and so
   // does the first when the player has the failure or his own "Cancel" in front of him already.
   // Without will_close(true) the answer is always None. will_close(false): the program does not end after all.
-  // It takes the updater's answer as draw does, so it also works while nothing is drawn. An updater on a thread of its own could begin
-  // to replace files right after a None; one that has a lock against that is asked for it as well.
+  // It takes the updater's answer as draw does, so it also works while nothing is drawn.
+  //
+  // KEEP THE UPDATER'S OWN HOLD. The pages only know what the updater last told them. An updater on a thread of its own could begin
+  // to replace files right after a None, and the pages cannot prevent that: a program whose updater has a lock against ending (one
+  // that is taken while files are replaced) asks that lock as well, every time, and ends only when both agree.
+  // And ASK IN THIS ORDER EVERY TIME, also when it tries again a tenth of a second later: will_close(true), then exchange(). A retry
+  // that calls exchange() alone gets None from then on, since with any answer but GoesOn the wish to end is over: an update that has
+  // failed meanwhile would then close the window without the player being told why.
   void will_close(bool will);
   SetupExchange exchange();
 

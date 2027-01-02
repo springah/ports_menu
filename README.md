@@ -235,7 +235,8 @@ pmenu::SetupPages pages(std::move(host));
 - The updater is the game's. The pages ask it once a frame how it stands.
 - The pages say where the cursor is in every state, so the pad alone and the keyboard alone reach every button.
 - A program that is asked to end while an update replaces its files has to wait for that: `will_close(true)`, then `exchange()`, whose
-  comment has the rule. It waits for nothing else.
+  comment has the rule. The pages hold it up for nothing else; the game still asks its updater's own lock against ending as well,
+  and asks both again on every retry.
 
 ## Games on the ReXGlue SDK
 

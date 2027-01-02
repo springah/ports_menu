@@ -13,7 +13,10 @@
 //   2. It starts the frames once the window and the drawer exist. Where the SDK has a presenter of its own, which repaints by itself,
 //      it needs no frames and makes the dialog itself: new SetupDialog(drawer, std::move(host)).
 //   3. It hands on what the app hears, while there are pages (SetupFrames::pages): a file that was dropped to add_source, that the
-//      window has the focus again to look_again, and that the program is asked to end to will_close and exchange.
+//      window has the focus again to look_again, and that the program is asked to end to will_close and exchange. For the last: ask
+//      will_close(true) and then exchange() EVERY time, a retry included, and ask the updater's own lock against ending as well (an
+//      updater on a thread of its own could begin to replace files right after the pages said "none"); the rule is at
+//      SetupPages::exchange.
 //   4. SetupFrames::Stop() first thing in the app's destructor, as the frames use what the app is made of.
 //
 // UI thread throughout, but for SetupHost::install. Nothing here makes a texture. `play`, `quit` and what the app does when its window
@@ -82,8 +85,8 @@ class SetupFrames {
   //
   // If none can be shown (a window that has no size yet, no device at all), `gave_up` is called after kGiveUpAfter tries: once, when the
   // frames have been stopped already, so that no show_frame comes after it and another Stop does nothing. It gets the host back, whose
-  // functions nobody has called, and has to start the game some other way, with host.play({}) say (an empty path: not from the window),
-  // or to end the program. It need not return.
+  // functions nobody has called but `log`, and has to start the game some other way, with host.play({}) say (an empty path: not from
+  // the window), or to end the program. It need not return.
   //
   // False, and nothing is changed, while it is running already.
   bool Start(rex::ui::WindowedAppContext& context, rex::ui::ImGuiDrawer* drawer, SetupHost host, std::function<bool()> show_frame,
