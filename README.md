@@ -446,6 +446,23 @@ host.updates.skip = [](const std::string& tag) { ... };   // into the game's set
 host.updates.keeps_previous = config.keep_previous;
 ```
 
+While it waits nothing presents yet, and the window would be black. A game on the SDK that shows the set-up window with `SetupFrames` lets
+`CheckingFrames` do the waiting, in place of a ticker of its own (`ports_menu_rexglue/setup_dialog.h`, built with `PMENU_REXGLUE_SETUP`):
+
+```cpp
+pmenu::rexglue::CheckingFrames checking_;    // a member, next to setup_frames_
+
+checking_.Start(app_context(), overlay_drawer,
+    [this] { return start_.Look() == Found::kWaiting; },   // still waiting?
+    [this] { return renderer::PresentOverlayOnly(); },     // show_frame: the same function as for SetupFrames
+    [this] { ... });                                       // the answer is there: the set-up window with the question, or the game
+```
+
+After half a second of waiting the window shows one notice, "Checking for updates..." (`SetupWords::checking_at_start`), at the bottom right,
+and it stays for at least half a second. The last function is called once, with the frames stopped, and it may start `SetupFrames` or the
+game and need not return. The game calls `checking_.Stop()` beside `setup_frames_.Stop()` in the app's destructor; a game that lets the
+player choose the text size gives it in `CheckingOptions`.
+
 - The window then opens on the question "Yes, update", "Not now", "Skip this version". After a yes the new version starts by itself.
   With `keeps_previous` it also says "This version's files are then put in a folder named previous version beside the program, if that
   can be done."; without it, nothing about the old version.
