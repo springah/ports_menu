@@ -36,8 +36,11 @@ add_library(ports_menu STATIC
   src/pages.cpp
   src/menu.cpp
   src/setup_look.cpp
+  src/setup_pages.cpp
   src/fonts.cpp)
 target_include_directories(ports_menu PUBLIC include)
+find_package(Threads REQUIRED)   # setup_pages.cpp: the install's own thread
+target_link_libraries(ports_menu PUBLIC Threads::Threads)
 if(PMENU_IMGUI_TARGET)
   target_include_directories(ports_menu PUBLIC $<TARGET_PROPERTY:${PMENU_IMGUI_TARGET},INTERFACE_INCLUDE_DIRECTORIES>)
   target_compile_definitions(ports_menu PUBLIC $<TARGET_PROPERTY:${PMENU_IMGUI_TARGET},INTERFACE_COMPILE_DEFINITIONS>)
@@ -100,7 +103,7 @@ if(PMENU_BUILD_TESTHOST)
   endif()
   target_link_libraries(pmenu_overlay_menu_tests PRIVATE ports_menu pmenu_imgui)
 
-  # the look of the set-up window, and the test host's made-up one
+  # the set-up window: its look, and its pages over the test host's made-up game
   add_executable(pmenu_setup_look_tests tests/setup_look_tests.cpp testhost/setup_window.cpp testhost/soft_raster.cpp)
   target_include_directories(pmenu_setup_look_tests PRIVATE testhost)
   target_link_libraries(pmenu_setup_look_tests PRIVATE ports_menu pmenu_imgui)
