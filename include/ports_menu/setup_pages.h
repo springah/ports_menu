@@ -149,7 +149,8 @@ std::string setup_fill(const std::string& text, const std::vector<std::pair<std:
 // The install
 // ------------------------------------------------------------------------------------------------------------------
 
-// The one thing that the worker and the drawing thread share. The worker calls line, item and fraction whenever it likes.
+// The one thing that the worker and the drawing thread share. The worker calls line, item and fraction whenever it likes, until `install`
+// returns: after that it is gone, also for threads that the install began itself.
 class SetupProgress {
  public:
   // True: stop as soon as possible, and answer Cancelled. Set by "Cancel", and when the pages go, which then wait for the worker: an
@@ -281,7 +282,8 @@ struct SetupHost {
   std::function<std::filesystem::path(const std::vector<std::filesystem::path>&)> play_in_place;   // quick: the game among these that
                                                                        // can be played where it is, or ""; empty: no such button
 
-  // The worker thread.
+  // The worker thread. It must never wait for the thread that draws (a message box on it, a call into it whose end is waited for): when
+  // the window closes, that thread waits for the install, and the program would hang for good.
   std::function<SetupResult(const std::vector<std::filesystem::path>& sources, bool no_copy, SetupProgress&)> install;
 
   // The game.
@@ -329,7 +331,8 @@ class SetupPages {
   bool finished() const;      // "Play": nothing is drawn any more
   Page page() const;
 
-  void add_source(const std::filesystem::path& path);   // a file or folder that was dropped on the window or chosen
+  void add_source(const std::filesystem::path& path);   // a file or folder that was dropped on the window or chosen. Only on the thread
+                                                        // that draws: the list has no lock
   void look_again();          // the window has the focus again: a damaged game may have been put right
 
   // For a program that was asked to end, by "Quit" or by its window's close button: it must not end while an update is replacing its
