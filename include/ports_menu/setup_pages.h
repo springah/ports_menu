@@ -217,7 +217,7 @@ struct SetupUpdates {
   std::function<void()> check;                              // empty: no "Check for updates"
   std::function<bool(SetupRelease&)> checked;
   std::function<void(const SetupRelease&)> install;         // download and install
-  std::function<SetupUpdateStep()> step;                    // how far it is
+  std::function<SetupUpdateStep()> step;                    // how far it is; without it nobody knows when files are being replaced
   std::function<void()> cancel;
   std::function<bool(SetupUpdateResult&)> installed;
   // The program's files are another version's than the running program's, or a mixture: no "Play" then, and no "Back". Asked after an
@@ -310,7 +310,7 @@ struct SetupHost {
   std::function<void(const std::string& label, bool in_foot, bool pressed)> drawn;
 };
 
-// How an update stands, for a program that wants to end.
+// How an update stands, for a program that wants to end: see SetupPages::exchange.
 enum class SetupExchange { None, GoesOn, Done, Failed };
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -332,10 +332,20 @@ class SetupPages {
   void add_source(const std::filesystem::path& path);   // a file or folder that was dropped on the window or chosen
   void look_again();          // the window has the focus again: a damaged game may have been put right
 
-  // The program was asked to end while an update replaces its files, and does as soon as that is over (false: it does not after all).
+  // For a program that was asked to end, by "Quit" or by its window's close button: it must not end while an update is replacing its
+  // files, and nothing else here holds it up. Every time it is asked: will_close(true), then exchange(), and while that says GoesOn
+  // again and again, a tenth of a second apart and with an end to the patience (15 seconds, say).
+  //   None     it can end. A download that was going on, or the check or the unpacking behind it, has been cancelled by this question.
+  //   GoesOn   the files are being replaced at this moment. The page says that the window closes by itself as soon as that is done.
+  //   Done     that is over, and it can end.
+  //   Failed   that is over and went wrong, and the page says why: it should stay this time, for the player to see it.
+  // Done and Failed are only for an update whose end came while the program waited for it, and each is said once. With any answer but
+  // GoesOn the wish to end is over as well, and the next one is asked about anew: so the second "Quit" always ends the program, and so
+  // does the first when the player has the failure or his own "Cancel" in front of him already.
+  // Without will_close(true) the answer is always None. will_close(false): the program does not end after all.
+  // It takes the updater's answer as draw does, so it also works while nothing is drawn. An updater on a thread of its own could begin
+  // to replace files right after a None; one that has a lock against that is asked for it as well.
   void will_close(bool will);
-  // Whether it is over. Takes the updater's answer as draw does, so that it also works while nothing is drawn. Failed: the page says
-  // why, so the program should stay.
   SetupExchange exchange();
 
  private:

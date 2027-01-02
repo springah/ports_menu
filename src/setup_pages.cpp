@@ -163,7 +163,10 @@ struct SetupPages::Impl {
   SetupUpdateStep step;
   SetupUpdateResult update_result;
   bool files_changed = false;           // the program's files are not all the running program's: no way into the game
-  bool closes = false;
+  bool closes = false;                  // will_close: the program ends as soon as the exchange is over
+  bool exchanging = false;              // this update has begun to replace files; from then on until its answer
+  bool given_up = false;                // it was cancelled before that
+  bool owed = false;                    // its end came while the program waited for it: exchange() has yet to say so
   View view = View::Nothing;
   bool tested_install = false, tested_restart = false, tested_quit = false;
 
@@ -703,7 +706,20 @@ struct SetupPages::Impl {
       }
     }
     poll_install();
-    if (installing && host.updates.step) step = host.updates.step();
+    look_at_step();
+  }
+
+  void look_at_step() {
+    if (!installing || !host.updates.step) return;
+    step = host.updates.step();
+    if (step.stage != SetupUpdateStep::Stage::Exchange) return;
+    exchanging = true;
+    given_up = false;   // (too late)
+  }
+
+  void give_up_update() {
+    given_up = true;
+    if (host.updates.cancel) host.updates.cancel();
   }
 
   void poll_install() {
@@ -713,6 +729,7 @@ struct SetupPages::Impl {
     installing = false;
     installed = true;
     update_result = std::move(answer);
+    owed = closes && !given_up;
     files_changed = host.updates.files_changed ? host.updates.files_changed() : update_result.ok;
     focus_pending = true;
     log("update install: " + update_result.message + (files_changed ? " (the files are not this program's: no Play from here)" : ""));
@@ -720,16 +737,28 @@ struct SetupPages::Impl {
 
   SetupExchange exchange() {
     poll_install();
-    if (installing) return SetupExchange::GoesOn;
-    if (!installed) return SetupExchange::None;
-    if (update_result.ok) return SetupExchange::Done;
+    if (!closes) return SetupExchange::None;
+    look_at_step();
+    if (installing && !exchanging) {   // the program need not wait for a download
+      give_up_update();
+      look_at_step();   // unless the files' turn has just come
+    }
+    if (installing && exchanging) return SetupExchange::GoesOn;
+    // Each of these answers is the last one to this wish to end: what the player has been told once holds no second one up.
     closes = false;
-    return SetupExchange::Failed;
+    if (!std::exchange(owed, false)) return SetupExchange::None;
+    return update_result.ok ? SetupExchange::Done : SetupExchange::Failed;
+  }
+
+  void will_close(bool will) {
+    closes = will;
+    if (!will) owed = false;
   }
 
   void install_update() {
     if (installing || !host.updates.install) return;
     step = {};
+    exchanging = given_up = owed = false;
     installing = true;
     host.updates.install(release);
   }
@@ -845,7 +874,7 @@ struct SetupPages::Impl {
         foot();
         focus_here();
         const bool press = button(w.cancel) || back_pressed() || (known && step.done > 0 && test("cancel"));
-        if (press && host.updates.cancel) host.updates.cancel();
+        if (press) give_up_update();
         break;
       }
       case View::Exchanging:   // too late to cancel; the program's end waits for it (exchange)
@@ -890,7 +919,7 @@ bool SetupPages::finished() const { return impl_->finished; }
 SetupPages::Page SetupPages::page() const { return impl_->page; }
 void SetupPages::add_source(const fs::path& path) { impl_->add_source(path); }
 void SetupPages::look_again() { impl_->look_again(); }
-void SetupPages::will_close(bool will) { impl_->closes = will; }
+void SetupPages::will_close(bool will) { impl_->will_close(will); }
 SetupExchange SetupPages::exchange() { return impl_->exchange(); }
 
 }  // namespace pmenu

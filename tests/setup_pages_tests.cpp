@@ -377,7 +377,7 @@ static void test_update() {
     begin();
     run.say({"exchanging"});
     run.frames(4);
-    CHECK(run.stand.items().empty() && run.stand.pages()->exchange() == SetupExchange::GoesOn);
+    CHECK(run.stand.items().empty() && run.stand.pages()->exchange() == SetupExchange::None);   // (nobody wants to end)
     run.key(ImGuiKey_GamepadFaceRight);   // too late
     CHECK(run.times("setup: cancels the update") == 2 && run.stand.page() == "updates");
     run.say({"updated"});
@@ -391,25 +391,6 @@ static void test_update() {
     CHECK(run.to("Restart now"));   // (Escape took the cursor: an arrow brings it back)
     run.key(ImGuiKey_Enter);
     CHECK(run.logged("restarts") && run.stand.wants_quit);
-  }
-  {   // the program wants to end while files are replaced; asked without a picture in between
-    Run run({"updates", "newer", "installs-update"});
-    SetupPages& pages = *run.stand.pages();
-    run.frames(4);
-    CHECK(pages.exchange() == SetupExchange::GoesOn);
-    pages.will_close(true);
-    run.say({"exchanging"});
-    CHECK(run.shows("closes by itself"));
-    run.say({"update-fails"});
-    CHECK(pages.exchange() == SetupExchange::Failed);
-    run.frames(4);
-    CHECK(run.stand.focus() == "Back");
-    Run other({"updates", "newer"});
-    CHECK(other.stand.pages()->exchange() == SetupExchange::None);
-    Run done({"updates", "newer", "installs-update"});
-    done.frames(4);
-    done.say({"updated"});
-    CHECK(done.stand.pages()->exchange() == SetupExchange::Done);
   }
   {   // not waiting for an answer: back and there again, asked once; the answer comes while another page is up
     Run run({"updates"});
@@ -427,6 +408,99 @@ static void test_update() {
     run.frames(8);
     CHECK(run.times("setup: restarts") == 1 && run.stand.wants_quit);
   }
+}
+
+// The program wants to end: it waits only while its files are being replaced, and a second wish is never refused.
+static void test_ending() {
+  using Exchange = SetupExchange;
+  const auto wish = [](Run& run) {   // what a program does that was asked to end
+    run.stand.pages()->will_close(true);
+    return run.stand.pages()->exchange();
+  };
+  const char* const cancels = "setup: cancels the update";
+  {   // no update at all, and while GitHub is being asked
+    Run run({"updates"});
+    CHECK(wish(run) == Exchange::None && wish(run) == Exchange::None && run.times(cancels) == 0);
+  }
+  for (const char* stage : {"download", "checking", "unpacking"}) {   // cancelled, and it ends; also if it does not at once
+    g_about = stage;
+    Run run({"updates", "newer", "installs-update"});
+    run.frames(4);
+    run.say({stage});
+    run.frames(1);
+    CHECK(run.stand.pages()->exchange() == Exchange::None && run.times(cancels) == 0);   // nobody wants to end
+    CHECK(wish(run) == Exchange::None && run.times(cancels) == 1);
+    CHECK(wish(run) == Exchange::None);   // the updater's answer has come meanwhile
+    run.frames(4);
+    CHECK(run.shows("Cancelled; nothing was changed") && wish(run) == Exchange::None && run.times(cancels) == 1);
+  }
+  g_about.clear();
+  for (const bool drawn : {true, false}) {   // while files are replaced, and that fails: seen by a picture first, or by the question
+    Run run({"updates", "newer", "installs-update"});
+    run.frames(4);
+    run.say({"exchanging"});
+    if (drawn) run.frames(1);
+    CHECK(run.stand.pages()->exchange() == Exchange::None && !run.shows("closes by itself"));
+    CHECK(wish(run) == Exchange::GoesOn && run.shows("closes by itself") && run.times(cancels) == 0);
+    CHECK(run.stand.pages()->exchange() == Exchange::GoesOn && wish(run) == Exchange::GoesOn);
+    run.say({"unpacking"});   // putting things back: it is not over
+    CHECK(run.stand.pages()->exchange() == Exchange::GoesOn && run.times(cancels) == 0);
+    run.say({"update-fails"});
+    if (drawn) run.frames(1);
+    CHECK(run.stand.pages()->exchange() == Exchange::Failed);
+    run.frames(4);
+    CHECK(run.stand.focus() == "Back" && run.shows("the connection was lost"));
+    CHECK(run.stand.pages()->exchange() == Exchange::None);
+    CHECK(wish(run) == Exchange::None && wish(run) == Exchange::None);   // the second wish
+  }
+  {   // ... and that works
+    Run run({"updates", "newer", "installs-update"});
+    run.frames(4);
+    run.say({"exchanging"});
+    CHECK(wish(run) == Exchange::GoesOn);
+    run.say({"updated"});
+    CHECK(run.stand.pages()->exchange() == Exchange::Done && run.stand.pages()->exchange() == Exchange::None);
+    CHECK(wish(run) == Exchange::None);
+  }
+  {   // the files' turn comes in the same moment as the wish: no "can end" for the sake of a cancel that is too late
+    SetupUpdateStep step;
+    step.stage = SetupUpdateStep::Stage::Unpack;
+    SetupHost host;
+    host.title = "Too late";
+    host.open_updates = true;
+    host.updates.check = [] {};
+    host.updates.checked = [](SetupRelease& r) { r.state = SetupRelease::State::Newer, r.installable = true; return true; };
+    host.updates.install = [](const SetupRelease&) {};
+    host.updates.step = [&] { return step; };
+    host.updates.cancel = [&] { step.stage = SetupUpdateStep::Stage::Exchange; };
+    host.updates.installed = [](SetupUpdateResult&) { return false; };
+    host.test_press = [](const char* button) { return std::string(button) == "install"; };
+    SetupPages pages(std::move(host));
+    for (int i = 0; i < 4; ++i) picture([&](ImVec2 display, ImFont*) { pages.draw(display); });
+    pages.will_close(true);
+    CHECK(pages.exchange() == Exchange::GoesOn);
+    pages.will_close(false);
+    CHECK(pages.exchange() == Exchange::None);
+  }
+  for (const char* end : {"update-fails", "updated", "cancelled"}) {   // it was over before, and the page says so: the first wish does it
+    g_about = end;
+    Run run({"updates", "newer", "installs-update"});
+    run.frames(4);
+    if (std::string(end) == "cancelled") run.key(ImGuiKey_GamepadFaceRight);
+    else run.say({"exchanging", end});
+    run.frames(4);
+    CHECK(run.stand.pages()->exchange() == Exchange::None && wish(run) == Exchange::None && wish(run) == Exchange::None);
+  }
+  {   // his own "Cancel", and the window closed before the updater's answer was taken
+    Run run({"updates", "newer", "installs-update"});
+    run.frames(4);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadFaceRight, true);
+    run.frames(1);
+    CHECK(run.times(cancels) == 1 && wish(run) == Exchange::None);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_GamepadFaceRight, false);
+    run.frames(3);
+  }
+  g_about.clear();
 }
 
 // What is under the cursor goes away, without the page's going with it.
@@ -710,6 +784,7 @@ int main(int, char** argv) {
   test_where_play_is();
   test_install();
   test_update();
+  test_ending();
   test_vanished_buttons();
   test_choosing_and_typing();
   test_worker();
