@@ -218,8 +218,11 @@ SetupWindow::~SetupWindow() {
   ImGui::EndChild();
   ImGuiStorage& store = window_->StateStorage;
   const float took = (height - one_row_) / ImGui::GetFontSize();
-  store.SetFloat(ImGui::GetID("foot"), took);
-  store.SetFloat(ImGui::GetID("foot_most"), foot_ && !arrives_ ? std::max(took, store.GetFloat(ImGui::GetID("foot_most"), took)) : took);
+  // (A state without a foot, on a page that had one, keeps its room: the buttons of the next state are whole in its first picture.)
+  if (foot_ || store.GetFloat(ImGui::GetID("foot"), -1.0f) < -0.5f) {
+    store.SetFloat(ImGui::GetID("foot"), took);
+    store.SetFloat(ImGui::GetID("foot_most"), foot_ && !arrives_ ? std::max(took, store.GetFloat(ImGui::GetID("foot_most"), took)) : took);
+  }
   see_to_cursor();
   follow_cursor();
   scroll_from_foot();
@@ -364,9 +367,13 @@ float setup_text_height(const std::string& text) {
 
 float setup_list_height(float below, float least_lines) {
   const ImGuiStyle& style = ImGui::GetStyle();
-  const float least = ImGui::GetTextLineHeightWithSpacing() * least_lines - style.ItemSpacing.y + 2.0f * style.WindowPadding.y;
+  const float line = ImGui::GetTextLineHeightWithSpacing(), frame = 2.0f * style.WindowPadding.y - style.ItemSpacing.y;
   // (the gap between the list and what is below it)
-  return std::floor(std::max(ImGui::GetContentRegionAvail().y - below - (below > 0.0f ? style.ItemSpacing.y : 0.0f), least));
+  const float room = ImGui::GetContentRegionAvail().y - below - (below > 0.0f ? style.ItemSpacing.y : 0.0f);
+  // where little is missing the list gives way: a page that scrolls by a few pixels helps nobody (a half line more than a line, for
+  // the gap under the last text is counted here and not by the scroll bar)
+  const bool gives_way = room >= line * std::max(least_lines - 1.5f, 1.0f) + frame;
+  return std::floor(gives_way ? room : std::max(room, line * least_lines + frame));
 }
 
 bool setup_list_row(const std::string& text, const char* button) {
