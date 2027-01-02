@@ -614,6 +614,49 @@ static void test_vanished_buttons() {
       for (const std::string& line : lines) said_whole = said_whole || line.find("whole again") != std::string::npos;
       CHECK(!said_whole);
     }
+    {   // the same host on Setup, after a "Play" that was refused: "Play" is there again, and no word of files that nobody has read
+      std::vector<std::string> lines, labels;
+      std::string focus;
+      SetupHost host;
+      host.title = "Refused";
+      host.reason = SetupReason::Asked;
+      host.has_game = [](const std::filesystem::path&) { return true; };
+      host.why_not = [](const std::filesystem::path&) { return std::string("One of its files is damaged."); };
+      host.play = [](const std::filesystem::path&) {};
+      host.log = [&](const std::string& line) { lines.push_back(line); };
+      host.drawn = [&](const std::string& label, bool, bool) {
+        labels.push_back(label);
+        if (ImGui::IsItemFocused()) focus = label;
+      };
+      SetupPages pages(std::move(host));
+      const auto frames = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+          labels.clear();
+          focus.clear();
+          picture([&](ImVec2 display, ImFont*) { pages.draw(display); });
+        }
+      };
+      const auto key = [&](ImGuiKey k) {
+        ImGui::GetIO().AddKeyEvent(k, true);
+        frames(2);
+        ImGui::GetIO().AddKeyEvent(k, false);
+        frames(3);
+      };
+      const auto offers_play = [&] { return std::count(labels.begin(), labels.end(), "Play") == 1; };
+      frames(3);
+      CHECK(offers_play());
+      for (const ImGuiKey k : {ImGuiKey_DownArrow, ImGuiKey_LeftArrow, ImGuiKey_RightArrow})
+        for (int i = 0; i < 6 && focus != "Play"; ++i) key(k);
+      CHECK(focus == "Play");
+      key(ImGuiKey_Enter);
+      CHECK(pages.page() == SetupPages::Page::Damaged && focus == "Add your game files");
+      key(ImGuiKey_Enter);
+      CHECK(pages.page() == SetupPages::Page::Setup && !offers_play());
+      pages.look_again();
+      frames(3);
+      CHECK(pages.page() == SetupPages::Page::Setup && offers_play());
+      CHECK(std::none_of(lines.begin(), lines.end(), [](const std::string& l) { return l.find("whole again") != std::string::npos; }));
+    }
     Run drop({"damaged"});   // a file dropped there goes onto the list
     drop.say({"add"});
     drop.frames(4);

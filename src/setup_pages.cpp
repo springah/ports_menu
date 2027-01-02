@@ -325,7 +325,7 @@ struct SetupPages::Impl {
     if (page == Page::Damaged && !host.whole) return;
     look_at_game();
     if (!whole) return;
-    log("the game's files are whole again");
+    if (host.whole) log("the game's files are whole again");   // (else nobody has read them: "Play" is there to ask `why_not` once more)
     if (page == Page::Damaged) go_to(Page::Setup);
   }
 
