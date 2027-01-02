@@ -140,6 +140,9 @@ struct SetupWords {
   std::string check_again = "Check again";
   std::string restart = "Restart now";
 
+  // While the program waits for that answer at its start, before there are pages: a notice alone on the empty window. The pages do not
+  // show it; CheckingFrames (ports_menu_rexglue/setup_dialog.h) does, as it is: nothing is put in for a {word}.
+  std::string checking_at_start = "Checking for updates...";
   // The question about a newer version that was found at the program's start (SetupUpdates::at_start). {tag} as above.
   std::string question_title = "{tag} is out";
   std::string question =

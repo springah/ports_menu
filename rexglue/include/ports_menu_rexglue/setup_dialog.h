@@ -1,7 +1,8 @@
 // The set-up window's pages (ports_menu/setup_pages.h) on the overlay of a game on the SDK, before the game runs.
 //
 // SetupDialog is the window as a dialog of the game's ImGuiDrawer. SetupFrames shows it where nothing presents yet: a game that
-// draws the overlay itself (see overlay_menu.h) has no picture to put it on before its own first one.
+// draws the overlay itself (see overlay_menu.h) has no picture to put it on before its own first one. CheckingFrames, at the end, is for
+// the moment before that, while the game waits for the answer whether there is a newer version.
 //
 //   setup_frames_.Start(app_context(), overlay_drawer, std::move(host), [this] { return ShowOverlayOnly(); },
 //                       [](pmenu::SetupHost&& host) { host.play({}); });
@@ -24,8 +25,10 @@
 // Needs an SDK with rex/ui/ui_ticker.h; built with PMENU_REXGLUE_SETUP.
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <memory>
+#include <string>
 
 #include <rex/ui/imgui_dialog.h>
 #include <rex/ui/ui_ticker.h>
@@ -107,6 +110,54 @@ class SetupFrames {
   struct State;
   std::shared_ptr<State> state_;   // while it is running; the tick has it too
   const std::shared_ptr<SetupDialog*> up_ = std::make_shared<SetupDialog*>(nullptr);   // the dialog clears it when it goes
+  rex::ui::UiTicker ticker_;
+};
+
+struct CheckingOptions {
+  std::string words = SetupWords().checking_at_start;   // "Checking for updates..."
+  std::chrono::milliseconds show_after{500};   // an answer that is there by then: no notice at all
+  std::chrono::milliseconds at_least{500};     // how long the notice stays once it is on the screen
+  NoticeAt at = NoticeAt::BottomRight;         // where OverlayMenu has its notices
+  TextSize text_size = TextSize::Normal;       // the player's own, as for the menu
+  // As SetupHost::pick_font, and called from inside the drawing. Empty: pmenu::pick_font from all fonts of the overlay's atlas, which is
+  // right for a game that has called add_fonts.
+  std::function<ImFont*(ImVec2 display)> pick_font;
+};
+
+// Before the game or the set-up window: waits for an answer, such as the one to "is there a newer version?" (pmenu::update::StartCheck),
+// and shows pictures meanwhile, so that the window is not just black. They are empty at first, and then have one notice, drawn by
+// Menu itself. It ticks as SetupFrames does, in place of a ticker of the game's own.
+//
+//   checking_.Start(app_context(), overlay_drawer, [this] { return start_.Look() == Found::kWaiting; },
+//                   [this] { return ShowOverlayOnly(); }, [this] { /* the set-up window with its question, or the game */ });
+class CheckingFrames {
+ public:
+  CheckingFrames() = default;
+  ~CheckingFrames();   // Stop
+  CheckingFrames(const CheckingFrames&) = delete;
+  CheckingFrames& operator=(const CheckingFrames&) = delete;
+
+  // `waiting` is asked with every tick until it says false for the first time. `show_frame` is the function SetupFrames gets. Where it
+  // shows nothing there is no notice, and all else is the same. There is no giving up: `waiting` has to say false some day.
+  //
+  // `done` is called once, when the answer is there and the notice, if it was seen, has had its time. The frames have been stopped
+  // by then, the notice is gone, and if it was seen one more empty picture has been shown, so that it does not stand there while the
+  // game loads. `done` runs on the UI thread, inside the last tick but outside the overlay's drawing. It may start SetupFrames or the
+  // game, start or destroy these frames, end the program, and never return.
+  //
+  // False, and nothing is changed, while it is running already.
+  bool Start(rex::ui::WindowedAppContext& context, rex::ui::ImGuiDrawer* drawer, std::function<bool()> waiting,
+             std::function<bool()> show_frame, std::function<void()> done, CheckingOptions options = {});
+
+  // Before the answer: no `done` and no show_frame after this, and the notice is gone. For where it may be called from see
+  // SetupFrames::Stop; and not from inside the overlay's drawing (pick_font). The drawer has to be there still.
+  void Stop();
+
+  bool IsRunning() const { return state_ != nullptr; }
+
+ private:
+  struct State;
+  std::shared_ptr<State> state_;   // while it is running; the tick has it too
   rex::ui::UiTicker ticker_;
 };
 

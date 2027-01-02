@@ -1,7 +1,8 @@
 // Tests for rexglue/src/setup_dialog.cpp over tests/fake_sdk: when the set-up window's dialog is made and when it goes, what happens
 // where no picture can be shown, that nothing is called after Stop, and how the app reaches the pages. The window, the drawer, the
 // UI thread's queue and the ticker are stand-ins on one thread, and each turn is asked for by the test: how the SDK's own fit together
-// in time is not tested here.
+// in time is not tested here. The same for the frames with the notice that come before it (CheckingFrames).
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -378,6 +379,94 @@ static void test_no_texture() {
   CHECK(only_letters && ImGui::GetPlatformIO().Textures.Size == before);
 }
 
+// The wait for an answer before all that. Time is real here: a turn takes a millisecond, and nothing is expected to be early.
+struct Check {
+  using Clock = std::chrono::steady_clock;
+  ~Check() { checking.Stop(); }
+  bool start(int show_after, int at_least) {
+    CheckingOptions options;
+    CHECK(options.words == "Checking for updates..." && options.show_after.count() == 500 && options.at_least.count() == 500);
+    options.show_after = std::chrono::milliseconds(show_after);
+    options.at_least = std::chrono::milliseconds(at_least);
+    return checking.Start(
+        game.context, &game.drawer, [this, token = game.token] { return waiting; },
+        [this, token = game.token] {
+          const bool shown = game.show();
+          if (shown && notices() > 0 && seen == Clock::time_point()) seen = Clock::now();
+          return shown;
+        },
+        [this, token = game.token] {
+          CHECK(!checking.IsRunning() && UiTicker::fake_running.empty() && !game.drawer.HasDialogs() && !game.drawer.fake_drawing);
+          ++done;
+          done_at = Clock::now();
+        },
+        options);
+  }
+  void turns_for(int ms) {
+    for (const auto end = Clock::now() + std::chrono::milliseconds(ms); Clock::now() < end;) turn();
+  }
+  void turn() {
+    game.turns(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  long long notices() const { return std::count(game.with_dialog.begin(), game.with_dialog.end(), true); }
+
+  Game game;
+  CheckingFrames checking;
+  bool waiting = true;
+  int done = 0;
+  Clock::time_point seen, done_at;
+};
+
+static void test_checking() {
+  {   // the answer is there in time: pictures, and never a notice
+    Check check;
+    CHECK(check.start(60000, 60000) && !check.start(1, 1));
+    check.turns_for(20);
+    CHECK(check.game.shown > 0 && check.done == 0);
+    check.waiting = false;
+    check.game.turns(5);
+    CHECK(check.done == 1 && check.notices() == 0 && check.game.let_go());
+  }
+  {   // it is not: the notice comes, and stays for its time though the answer is there
+    Check check;
+    check.start(20, 100);
+    for (int i = 0; i < 2000 && check.notices() == 0; ++i) check.turn();
+    CHECK(check.notices() > 0 && !check.game.with_dialog[0]);
+    const ImGuiWindow* const box = ImGui::FindWindowByName("##pmenu_notice0");   // the menu's own name for it
+    CHECK(box != nullptr && box->Active && box->Pos.x > 640.0f && box->Pos.y > 360.0f);
+    check.waiting = false;
+    for (int i = 0; i < 2000 && check.done == 0; ++i) check.turn();
+    CHECK(check.done == 1 && check.done_at - check.seen >= std::chrono::milliseconds(95));   // (`seen` is a little later than theirs)
+    CHECK(!check.game.with_dialog.back() && check.game.let_go());   // the last picture is empty
+    const int asked = check.game.asked;
+    check.game.turns(20);
+    CHECK(check.done == 1 && check.game.asked == asked);
+  }
+  {   // stopped while it waits, with the notice up
+    Check check;
+    check.start(0, 0);
+    check.game.turns(5);
+    CHECK(check.notices() > 0);
+    check.checking.Stop();
+    CHECK(!check.checking.IsRunning() && !check.game.drawer.HasDialogs() && check.game.let_go());
+    const int asked = check.game.asked;
+    check.waiting = false;
+    check.game.turns(20);
+    CHECK(check.done == 0 && check.game.asked == asked);
+  }
+  {   // no picture can be shown: the answer counts all the same
+    Check check;
+    check.game.can_show = false;
+    check.start(0, 60000);
+    check.game.turns(20);
+    CHECK(check.done == 0 && check.game.asked == 20);
+    check.waiting = false;
+    check.game.turns(5);
+    CHECK(check.done == 1 && check.game.shown == 0);
+  }
+}
+
 int main() {
   ImGui::CreateContext();
   ImGuiIO& io = ImGui::GetIO();
@@ -392,6 +481,7 @@ int main() {
   test_play_and_quit();
   test_what_the_app_hands_on();
   test_no_texture();
+  test_checking();
   ImGui::DestroyContext();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;
