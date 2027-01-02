@@ -84,7 +84,10 @@ static void test_words() {
       {"tiny", TextSize::Tiny}, {"small", TextSize::Small}, {"normal", TextSize::Normal}, {"large", TextSize::Large}};
   for (const auto& [word, size] : words) CHECK(text_size_of(word) == size && std::strcmp(text_size_word(size), word) == 0);
   CHECK(text_size_of("larger") == TextSize::Large && std::strcmp(text_size_word(text_size_of("larger")), "large") == 0);   // of older files
-  for (const char* word : {"", "Large", "largest", "smaller", "Tiny", " tiny", "x"}) CHECK(text_size_of(word) == TextSize::Normal);
+  // as somebody may have typed them
+  CHECK(text_size_of("Large") == TextSize::Large && text_size_of("LARGE") == TextSize::Large && text_size_of("Larger") == TextSize::Large);
+  CHECK(text_size_of("Tiny") == TextSize::Tiny && text_size_of("sMALL") == TextSize::Small && text_size_of("Normal") == TextSize::Normal);
+  for (const char* word : {"", "largest", "smaller", "Largest", " tiny", "x"}) CHECK(text_size_of(word) == TextSize::Normal);
 }
 
 // The atlas stays the host's: nothing is built or handed to a renderer, the host's font stays first, and all of it can be used.

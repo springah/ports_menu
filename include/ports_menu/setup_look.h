@@ -31,11 +31,11 @@ struct ImGuiWindow;
 
 namespace pmenu {
 
-// While one lives, ordinary ImGui widgets look like the menu's, on the background Theme::setup_bg: texts, buttons, input boxes, bordered lists, progress bars, check
-// boxes, separators, scroll bars, disabled items and the navigation cursor, with gaps that grow with `scale` (layout_scale). When
-// it goes, ImGui's style is as it was, so other windows on the same context keep their own. It goes with its block, also when a
-// page returns early; it has to go before the frame ends, and before a style colour or variable that was pushed ahead of it is
-// popped. SetupWindow has one; by itself it is for a window that a host makes on its own.
+// While one lives, ordinary ImGui widgets look like the menu's, on the background Theme::setup_bg: texts, buttons, input boxes,
+// bordered lists, progress bars, check boxes, separators, scroll bars, disabled items and the navigation cursor, with gaps that
+// grow with `scale` (layout_scale). When it goes, ImGui's style is as it was, so other windows on the same context keep their own.
+// It goes with its block, also when a page returns early; it has to go before the frame ends, and before a style colour or variable
+// that was pushed ahead of it is popped. SetupWindow has one; by itself it is for a window that a host makes on its own.
 class ThemeScope {
  public:
   ThemeScope(const Theme& theme, float scale);

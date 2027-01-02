@@ -600,9 +600,10 @@ float layout_scale(ImVec2 display);         // the shorter side / 720, from 1 to
 // A host gives the size to pick_font and to Frame::text_size.
 enum class TextSize { Tiny, Small, Normal, Large };
 ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, TextSize size, const Theme& theme = Theme());
-// The word a host's settings file has for it: "tiny", "small", "large"; anything else is Normal. "larger", which there once was, is
-// Large. The other way round, text_size_word gives one of the four words of today: text_size_word(text_size_of(word)) is what a
-// host should hold and hand to its setting for a word from a file, so that it need not know the words itself.
+// The word a host's settings file has for it: "tiny", "small", "large", in small letters or capitals; anything else is Normal.
+// "larger", which there once was, is Large. The other way round, text_size_word gives one of the four words of today:
+// text_size_word(text_size_of(word)) is what a host should hold and hand to its setting for a word from a file, so that it need not
+// know the words itself.
 TextSize text_size_of(std::string_view word);
 const char* text_size_word(TextSize size);
 // The same from the height alone: right only for a window that is not higher than wide.
