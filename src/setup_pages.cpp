@@ -172,8 +172,12 @@ struct SetupPages::Impl {
 
   explicit Impl(SetupHost h) : host(std::move(h)) {
     if (host.reason == SetupReason::GameMissing && !host.install_root.empty()) host.game_root = host.install_root;
-    look_at_game();
-    if (!host.damaged.empty()) page = Page::Damaged;
+    if (host.damaged.empty()) {
+      look_at_game();
+    } else {   // the host has read the files just now and says what is wrong: they are not read again for the same answer
+      page = Page::Damaged;
+      there = true;
+    }
     if (host.auto_source.empty()) sources = host.sources;   // (a run nobody watches has a list of its own)
   }
 

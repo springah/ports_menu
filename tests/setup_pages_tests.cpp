@@ -575,6 +575,25 @@ static void test_vanished_buttons() {
     run.say({"put-right", "look-again"});
     run.frames(4);
     CHECK(run.stand.page() == "setup" && run.has("Play") && run.logged("the game's files are whole again"));
+    for (const bool damaged : {true, false}) {   // who says that it is damaged has read the files: they are not read again for that
+      int asked = 0;
+      bool whole = !damaged;
+      SetupHost host;
+      host.title = "Read once";
+      host.reason = SetupReason::Asked;
+      if (damaged) host.damaged = "One of its files is damaged.";
+      host.has_game = [](const std::filesystem::path&) { return true; };
+      host.whole = [&](const std::filesystem::path&) { ++asked; return whole; };
+      host.play = [](const std::filesystem::path&) {};
+      SetupPages pages(std::move(host));
+      for (int i = 0; i < 3; ++i) picture([&](ImVec2 display, ImFont*) { pages.draw(display); });
+      CHECK(asked == (damaged ? 0 : 1) && (pages.page() == SetupPages::Page::Damaged) == damaged);
+      pages.look_again();
+      CHECK(asked == 1 && (pages.page() == SetupPages::Page::Damaged) == damaged);   // asked now, and still so
+      whole = true;
+      pages.look_again();
+      CHECK(asked == (damaged ? 2 : 1) && pages.page() == SetupPages::Page::Setup);
+    }
     Run drop({"damaged"});   // a file dropped there goes onto the list
     drop.say({"add"});
     drop.frames(4);

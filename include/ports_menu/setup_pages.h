@@ -181,7 +181,7 @@ struct SetupResult {
   Kind kind = Kind::Failed;
   std::string headline;                               // empty: the words' own for this kind
   std::vector<std::pair<Tone, std::string>> lines;    // what the page lists; one that is the headline is left out
-  std::filesystem::path game_root;                    // from where "Play" plays after this; empty: as before
+  std::filesystem::path game_root;                    // from where "Play" plays after this, whatever the kind; empty: as before
   enum class Remember { Keep, Clear, Set };           // for SetupHost::remember_game, after Ok: nothing, an empty path, game_root
   Remember remember = Remember::Keep;
 };
@@ -248,6 +248,7 @@ struct SetupSource {
 // What a `chosen` may answer: the system's dialog is still up, it has an answer, it was closed, or it did not work.
 enum class SetupChoice { Waiting, Chosen, Closed, Failed };
 
+// It is handed over by moving it, and can always be moved. That it can be copied is no promise.
 struct SetupHost {
   SetupWords words;
   std::string title;                       // of the window
@@ -260,7 +261,8 @@ struct SetupHost {
   // Why the window is up.
   SetupReason reason = SetupReason::NoGame;
   std::filesystem::path missing_path;      // GameMissing: that folder
-  std::string damaged;                     // not empty: the window opens on the page Damaged, with this text
+  std::string damaged;                     // not empty: the window opens on the page Damaged, with this text. There is a game then, and it is
+                                           // damaged: has_game and whole are not asked until an install has run or look_again is called
   std::string warning;                     // one more sentence on the Setup page, such as about saved games in another place
   std::filesystem::path game_root;         // the game that is there, or the place for it
   std::filesystem::path install_root;      // where Install puts the game
@@ -291,8 +293,10 @@ struct SetupHost {
   std::function<bool(const std::filesystem::path& root)> whole;            // are its files all right? It may read them: asked when the
                                                                            // window opens, after an install and by look_again
   std::function<std::string(const std::filesystem::path& root)> why_not;   // before "Play": why it cannot start, for Damaged; "": it can
-  std::function<void(const std::filesystem::path& root)> play;             // once; finished() is true after it
   std::function<void(const std::filesystem::path& root)> remember_game;    // the folder to play from next time; "": its own
+  // Both are called from inside draw(), and either may end the process there and then and never return: nothing of the library's needs
+  // its destructor to have run. An install that was going on is cut off in the middle then; the next start has to clear up after it.
+  std::function<void(const std::filesystem::path& root)> play;             // once; finished() is true after it
   std::function<void()> quit;
 
   SetupUpdates updates;
@@ -337,8 +341,10 @@ class SetupPages {
 
   // For a program that was asked to end, by "Quit" or by its window's close button: it must not end while an update is replacing its
   // files, and nothing else here holds it up. Every time it is asked: will_close(true), then exchange(), and while that says GoesOn
-  // again and again, a tenth of a second apart and with an end to the patience (15 seconds, say).
-  //   None     it can end. A download that was going on, or the check or the unpacking behind it, has been cancelled by this question.
+  // again and again, a tenth of a second apart and with an end to the patience (15 seconds, say). Three cases: not yet over (GoesOn),
+  // over and well or nothing was going on (Done, None), over and failed and not yet seen (Failed).
+  //   None     it can end: nothing is going on, or what ended has been answered already. A download that was going on, or the check or
+  //            the unpacking behind it, has been cancelled by this question.
   //   GoesOn   the files are being replaced at this moment. The page says that the window closes by itself as soon as that is done.
   //   Done     that is over, and it can end.
   //   Failed   that is over and went wrong, and the page says why: it should stay this time, for the player to see it.
