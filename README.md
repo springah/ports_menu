@@ -384,6 +384,8 @@ installs anything. What is in the folder:
 - `_update_previous.txt`, the updater's list. Its first line names the kept version and then the one that took its place, as in
   `v 1.3.6 v1.3.7`. It is no part of the game and need not be copied.
 - No settings file, provided that the game names it in `Config::keep`, and no game data or saved games, since no release holds any.
+  A game that writes a default settings file beside its program when it finds none puts one there the moment somebody starts the program
+  inside the folder. That file is not the player's own, and the steps below keep it from replacing his.
 
 The files get there when the new version is started for the first time, not during the update. The program goes in last: if it is not in
 the folder, no whole version is there.
@@ -392,15 +394,16 @@ A game that sets `keep_previous` should put these steps into its own README and 
 
 1. Start the new version once, if you have not, and close the game.
 2. Open the folder `previous version` beside the program. If the program (`game.exe`) is not in it, no version was kept: copy nothing,
-   and get the older version from the release page.
-3. Copy everything in it over the files beside the program, subfolders too, and let Windows replace the files that are there. Copy, do not
-   move: the folder stays as it is. `_update_previous.txt` can be left out.
+   and get the older version from the release page. Do not start the program inside this folder.
+3. Copy everything in it except a settings file (`game.ini`), should one be there, over the files beside the program, subfolders too, and
+   let Windows replace the files that are there. Copy, do not move: the folder stays as it is. `_update_previous.txt` can be left out.
 4. Start the game.
 
 And these sentences:
 
 - Your game data, saved games and settings file are not in that folder, and copying does not touch them. What the newer version has changed in
-  them stays changed.
+  them stays changed. A settings file is in the folder only if the program was started inside it: leave that one where it is, or your
+  own settings are replaced by it.
 - Files that only the newer version brought stay beside the program.
 - The folder holds one version. The next update replaces it. You may delete it by hand while the game is closed.
 - At its next start the game offers the newer version again. "Skip this version" stops that. (For a game that asks at every start, see below.)
