@@ -173,7 +173,7 @@ if(PMENU_BUILD_TESTHOST)
   set_tests_properties(setup_pages setup_dialog PROPERTIES TIMEOUT 180)   # an install that is not told to stop is waited for for ever
   if(PMENU_BUILD_FILES)
     add_test(NAME files COMMAND pmenu_files_tests "${CMAKE_BINARY_DIR}")
-    set(updater_groups versions check)
+    set(updater_groups versions check start_check)
     if(WIN32)
       list(APPEND updater_groups download exchange cut_short running)
     else()

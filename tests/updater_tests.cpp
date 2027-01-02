@@ -28,6 +28,9 @@
 
 #include <bcrypt.h>
 #include <shellapi.h>
+#else
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -259,6 +262,293 @@ static void checks() {
     const Release r = check();
     CHECK(r.status == Release::Status::kError);
     CHECK_HAS(r.message, "Could not check for updates: cannot connect to ");
+  }
+}
+
+// ---- everywhere: the check a program makes by itself at its start
+
+using Found = StartCheck::Found;
+using Clock = std::chrono::steady_clock;
+static int ms_since(Clock::time_point from) { return int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - from).count()); }
+static void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// Later than the limit by this much at the most is still at the limit: the system's own clock ticks, and a busy machine.
+static const int kTolerance = 400;
+
+// This test program once more, as a process of its own. Answers with its exit code; `ms` is how long it lived.
+static int run_self(const std::string& what, const std::string& how, int& ms) {
+  const auto from = Clock::now();
+  int code = -1;
+#ifdef _WIN32
+  std::wstring self(32768, L'\0');
+  self.resize(GetModuleFileNameW(nullptr, self.data(), DWORD(self.size())));
+  std::wstring command = L"\"" + self + L"\" " + std::wstring(what.begin(), what.end()) + L" " + std::wstring(how.begin(), how.end());
+  STARTUPINFOW startup = {};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process = {};
+  if (CreateProcessW(self.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+    DWORD ended = 0;
+    if (WaitForSingleObject(process.hProcess, 20000) != WAIT_OBJECT_0) {
+      TerminateProcess(process.hProcess, 99);
+      WaitForSingleObject(process.hProcess, 5000);
+    }
+    GetExitCodeProcess(process.hProcess, &ended);
+    code = int(ended);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+  }
+#else
+  const std::string self = fs::read_symlink("/proc/self/exe").string();
+  const pid_t child = fork();
+  if (child == 0) {
+    execl(self.c_str(), self.c_str(), what.c_str(), how.c_str(), static_cast<char*>(nullptr));
+    _exit(98);
+  }
+  int status = 0;
+  if (child > 0 && waitpid(child, &status, 0) == child) {
+    code = WIFEXITED(status) ? WEXITSTATUS(status) : 97;
+  }
+#endif
+  ms = ms_since(from);
+  return code;
+}
+
+// What it does: a program that asks at its start and then ends, in the middle of the question or after the limit.
+static StartCheck g_kept;  // one that is still there when the program's own objects go
+static int start_child(const std::string& how) {
+  StartOptions options;
+  options.limit = std::chrono::milliseconds(how == "wait" ? 700 : 3000);
+  g_kept = StartCheck(config_of("1.0.0"), options);
+  if (how == "wait" && g_kept.Wait() != Found::kNothing) {
+    return 1;
+  }
+  nap(200);  // the request is surely out
+  if (how == "drop") {
+    g_kept = {};
+  }
+  return HoldExit() ? 0 : 1;  // what a program asks before it ends: a check is no reason to wait
+}
+
+static void start_check() {
+  LocalServer server;
+  CHECK(server.port() != 0);
+  set_env(kUrl, server.url());
+  const std::string base = server.url();
+  const auto list = [&](const std::string& entries) { return text("[" + entries + "]"); };
+  const std::vector<std::string> both = {file_name(kTag), file_name(kTag) + ".sha256"};
+  const LocalServer::Answer newer = list(release_json(base, kTag, both));
+
+  std::vector<std::string> lines;
+  const auto ask = [&](const std::string& version = "1.0.0", int limit = 3000, const std::string& skip = "") {
+    lines.clear();
+    StartOptions options;
+    options.skip = skip;
+    options.limit = std::chrono::milliseconds(limit);
+    options.log = [&lines](const std::string& line) { lines.push_back(line); };
+    return StartCheck(config_of(version), options);
+  };
+  const auto said = [&](const std::string& line) {
+    const bool so = lines == std::vector<std::string>{"update check at start: " + line};
+    if (!so) {
+      std::printf("  [%s] %d line(s): %s\n", g_case.c_str(), int(lines.size()), lines.empty() ? "" : lines.front().c_str());
+    }
+    return so;
+  };
+
+  g_case = "a newer release";
+  {
+    CHECK(StartOptions().limit == std::chrono::seconds(3));
+    server.set(kList, newer);
+    const auto from = Clock::now();
+    const StartCheck check = ask();
+    const Found found = check.Wait();
+    std::printf("  an answer in time took %d ms\n", ms_since(from));
+    const Release r = check.release();
+    CHECK(found == Found::kNewer && r.status == Release::Status::kNewer && r.tag == kTag);
+    CHECK(r.message == "v9.9.9 is available (this is v1.0.0)" && said(r.message));
+#ifdef _WIN32
+    CHECK(r.zip_url == base + asset_path(kTag, file_name(kTag)) && r.sha_url == r.zip_url + ".sha256");
+#endif
+    // Asked again in the same start, by it or by a copy of it: one request and one line.
+    const StartCheck copy = check;
+    CHECK(check.Look() == Found::kNewer && copy.Look() == Found::kNewer && copy.Wait() == Found::kNewer && copy.release().tag == kTag);
+    CHECK(server.requests().size() == 1 && lines.size() == 1);
+    CHECK_HAS(server.requests().back(), "GET /repos/made-up-owner/made_up_game/releases?per_page=5 ");
+    CHECK_HAS(server.requests().back(), "User-Agent: made_up_game/1.0.0\r\n");
+  }
+  g_case = "looked at now and then";
+  {
+    LocalServer::Answer a = newer;
+    a.after_ms = 300;
+    server.set(kList, a);
+    const StartCheck check = ask();
+    CHECK(check.Look() == Found::kWaiting && lines.empty());
+    int looks = 0;
+    while (check.Look() == Found::kWaiting && looks < 1000) {
+      ++looks;
+      nap(10);
+    }
+    CHECK(check.Look() == Found::kNewer && looks > 5 && lines.size() == 1);
+  }
+  g_case = "two threads wait for the same one";
+  {
+    server.clear();
+    LocalServer::Answer a = newer;
+    a.after_ms = 200;
+    server.set(kList, a);
+    const StartCheck check = ask();
+    auto other = std::async(std::launch::async, [check] { return check.Wait(); });
+    CHECK(check.Wait() == Found::kNewer && other.get() == Found::kNewer && lines.size() == 1 && server.requests().size() == 1);
+  }
+  g_case = "the release the player skipped, and the next one";
+  {
+    server.set(kList, newer);
+    for (const char* skip : {"v9.9.9", "9.9.9"}) {
+      const StartCheck check = ask("1.0.0", 3000, skip);
+      CHECK(check.Wait() == Found::kSkipped && said("v9.9.9 is out, and the player skipped it"));
+      CHECK(check.release().status == Release::Status::kNewer && check.release().tag == kTag);  // for a page that shows it all the same
+    }
+    CHECK(ask("1.0.0", 3000, "v9.9.8").Wait() == Found::kNewer && ask("1.0.0", 3000, "nonsense").Wait() == Found::kNewer);
+  }
+  g_case = "the same, older, pre-releases, nothing, nonsense";
+  {
+    server.set(kList, newer);
+    CHECK(ask("9.9.9").Wait() == Found::kNothing && said("v9.9.9 is the newest release"));
+    CHECK(ask("10.0.0").Wait() == Found::kNothing && said("v10.0.0 is newer than the newest release, v9.9.9"));
+    server.set(kList, list(release_json(base, kTag, both, true) + "," + release_json(base, "v9.9.10-rc1", both)));
+    CHECK(ask().Wait() == Found::kNothing && said("pre-releases only, no full release"));
+    server.set(kList, text("[]"));
+    CHECK(ask().Wait() == Found::kNothing && said("no release is published yet"));
+    for (const char* nonsense : {"<html>log in to this network</html>", "", "{}"}) {
+      server.set(kList, text(nonsense));
+      CHECK(ask().Wait() == Found::kNothing && said("the answer makes no sense"));
+    }
+  }
+  g_case = "a release whose files are not there yet";
+  {
+    server.set(kList, list(release_json(base, kTag, {both[0]})));
+    const StartCheck check = ask();
+#ifdef _WIN32
+    CHECK(check.Wait() == Found::kNothing && said("v9.9.9 is out, but has no download yet that this program can install"));
+#else
+    CHECK(check.Wait() == Found::kNewer && said("v9.9.9 is available (this is v1.0.0)"));  // the player gets it from its page
+#endif
+  }
+  g_case = "answers that are no list";
+  for (const auto& [status, words] : std::vector<std::pair<int, std::string>>{{404, "this project's releases are not public"},
+                                                                             {403, "GitHub refused for now (rate limit); try again later"},
+                                                                             {429, "GitHub refused for now (rate limit); try again later"},
+                                                                             {500, "the server answered HTTP 500"}}) {
+    server.set(kList, text("no", status));
+    const StartCheck check = ask();
+    CHECK(check.Wait() == Found::kNothing && said(words) && check.release().status == Release::Status::kError);
+  }
+
+  LocalServer::Answer never = newer;
+  never.never = true;
+  g_case = "a server that takes the request and never answers";
+  for (const int limit : {3000, 500}) {
+    server.set(kList, never);
+    const auto from = Clock::now();
+    const StartCheck check = ask("1.0.0", limit);
+    const int made = ms_since(from);
+    CHECK(check.Wait() == Found::kNothing);
+    const int took = ms_since(from);
+    std::printf("  limit %d ms: back after %d ms (made in %d ms)\n", limit, took, made);
+    CHECK(made < kTolerance && took >= limit && took < limit + kTolerance);
+    CHECK(said(limit == 3000 ? "no answer within 3 s" : "no answer within 500 ms"));
+    CHECK(check.release().message == "Could not check for updates: no answer within " + std::string(limit == 3000 ? "3 s" : "500 ms"));
+    CHECK(HoldExit());
+    ReleaseExit();
+  }
+  g_case = "just in time, and just too late";
+  {
+    LocalServer::Answer a = newer;
+    a.after_ms = 1100;
+    server.set(kList, a);
+    CHECK(ask("1.0.0", 1500).Wait() == Found::kNewer);
+    a.after_ms = 1700;
+    server.set(kList, a);
+    const auto from = Clock::now();
+    const StartCheck check = ask("1.0.0", 1500);
+    CHECK(check.Wait() == Found::kNothing && ms_since(from) < 1500 + kTolerance && said("no answer within 1500 ms"));
+    nap(600);  // it comes now, and changes nothing any more
+    CHECK(check.Look() == Found::kNothing && check.release().tag.empty() && lines.size() == 1);
+    const StartCheck unseen = ask("1.0.0", 1500);
+    nap(2200);  // nobody looked until long after it: the limit holds all the same
+    CHECK(unseen.Look() == Found::kNothing && said("no answer within 1500 ms"));
+  }
+  g_case = "a server that trickles";
+  for (const bool head : {false, true}) {
+    LocalServer trickling;
+    set_env(kUrl, trickling.url());
+    LocalServer::Answer a = text(std::string(1000000, ' '));
+    a.slow = !head;
+    a.slow_head = head;
+    a.piece = 10;
+    trickling.set(kList, a);
+    const auto from = Clock::now();
+    CHECK(ask("1.0.0", 1000).Wait() == Found::kNothing && ms_since(from) < 1000 + kTolerance && said("no answer within 1 s"));
+    if (!head) {  // the request ends by itself. (With a slow head it goes on, on Windows: nothing there limits that.)
+      while (trickling.busy() > 0 && ms_since(from) < 20000) {
+        nap(10);
+      }
+      std::printf("  limit 1000 ms, the request itself was gone after %d ms\n", ms_since(from));
+      CHECK(trickling.busy() == 0 && ms_since(from) < 5000);
+    }
+  }
+  g_case = "nobody there";
+  {
+    int port = 0;
+    {
+      LocalServer gone;
+      port = gone.port();
+    }
+    set_env(kUrl, "http://127.0.0.1:" + std::to_string(port));
+    CHECK(ask().Wait() == Found::kNothing && lines.size() == 1);
+    CHECK_HAS(lines.front(), "update check at start: cannot connect to ");
+  }
+  g_case = "a name that is not found";
+  {
+    set_env(kUrl, "http://no-such-name:1");
+    const auto from = Clock::now();
+    CHECK(ask().Wait() == Found::kNothing && lines.size() == 1);
+    std::printf("  not found after %d ms: %s\n", ms_since(from), lines.front().c_str());
+    CHECK_HAS(lines.front(), "update check at start: cannot reach ");
+    CHECK_HAS(lines.front(), " (offline?)");
+    CHECK_HAS(check().message, "Could not check for updates: cannot reach ");
+  }
+  set_env(kUrl, base);
+  g_case = "one that asks nobody";
+  {
+    server.clear();
+    const StartCheck off;
+    CHECK(off.Look() == Found::kNothing && off.Wait() == Found::kNothing && off.release().tag.empty() && server.requests().empty());
+  }
+  g_case = "begun and dropped, again and again";
+  for (int round = 0; round < 150; ++round) {
+    LocalServer::Answer a = newer;
+    a.never = round % 3 == 1;
+    a.after_ms = round % 3 == 2 ? round % 20 : 0;
+    server.set(kList, a);
+    std::string own = "a line of the program's own, which goes with it " + std::to_string(round);
+    StartOptions options;
+    options.limit = std::chrono::milliseconds(300);
+    options.log = [&own](const std::string&) { own.clear(); };  // must not be called once the object is gone
+    StartCheck check(config_of("1.0.0"), options);
+    if (round % 2) {
+      nap(round % 15);
+    }
+    check = {};
+    CHECK(!own.empty());
+  }
+  g_case = "the program ends in the middle of it";
+  server.set(kList, never);
+  for (const char* how : {"leave", "drop", "wait"}) {
+    int ms = 0;
+    CHECK(run_self("child-start-check", how, ms) == 0);
+    std::printf("  \"%s\": the program had ended after %d ms\n", how, ms);
+    CHECK(ms < 2500);  // the request would go on for 3 s
   }
 }
 
@@ -1146,6 +1436,8 @@ static int run(const std::string& group, const fs::path& folder) {
     versions();
   } else if (group == "check") {
     checks();
+  } else if (group == "start_check") {
+    start_check();
 #ifdef _WIN32
   } else if (group == "download") {
     download(work);
@@ -1193,7 +1485,14 @@ int main() {
   }
 #else
 int main(int argc, char** argv) {
+  const std::string what = argc > 1 ? argv[1] : "";
+  if (what == "child-start-check" && !HasStandIn()) {
+    return 2;
+  }
 #endif
+  if (argc == 3 && fs::path(what) == "child-start-check") {
+    return start_child(fs::path(argv[2]).string());
+  }
   if (argc != 3) {
     std::printf("usage: pmenu_updater_tests <group> <folder>\n");
     return 2;

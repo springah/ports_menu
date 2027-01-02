@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -62,6 +63,14 @@ constexpr size_t kListLimit = 4 * 1024 * 1024;  // the list of releases is a few
 // The swap of the program's files and the end of the process shut each other out.
 enum : int { kGateFree, kGateSwapping, kGateExiting };
 std::atomic<int> g_gate{kGateFree};
+
+// What the check at a start (StartCheck) does otherwise than the one behind a button. Where there is none, all is as without it.
+struct Hurry {
+  int limit_ms = 0;                             // for each step of the request
+  std::chrono::steady_clock::time_point until;  // and for all of it: looked at between the reads
+  std::string why;                              // for the log, where the answer's message says less than is known
+};
+constexpr int kListed = 20, kListedInHurry = 5;  // releases asked for: each comes with all of its notes
 
 // A name out of one of the lists: relative, inside the exe folder.
 bool PlainName(const std::string& name) {
@@ -273,6 +282,7 @@ bool StandInNamed() {
 }
 
 constexpr const char* kBadStandIn = "RECOMP_UPDATE_TEST_URL is not http://127.0.0.1:<port>";
+constexpr const char* kDeadStandIn = "http://no-such-name:1";  // a stand-in whose name is never found (self_update.h)
 
 // The local test server's base (http://127.0.0.1:<port>, nothing else), else "": the real service, unless StandInNamed.
 std::string TestBase() {
@@ -289,6 +299,10 @@ std::string TestBase() {
   }
 #endif
   const std::string text(value);
+  if (text == kDeadStandIn) {  // 254 letters, one more than a name may have: the system says no by itself and asks no server
+    const std::string part(63, 'x');
+    return "http://" + part + "." + part + "." + part + "." + part.substr(1) + ":1";
+  }
   const std::string prefix = "http://127.0.0.1:";
   if (text.rfind(prefix, 0) != 0 || text.size() == prefix.size() || text.size() > prefix.size() + 5) {
     return {};
@@ -301,10 +315,10 @@ std::string TestBase() {
   return text;
 }
 
-std::string ApiUrl(const Config& config) {
+std::string ApiUrl(const Config& config, int listed) {
   const std::string test = TestBase();
   return (test.empty() ? std::string("https://api.github.com") : test) + "/repos/" + config.owner + "/" + config.repo +
-         "/releases?per_page=20";
+         "/releases?per_page=" + std::to_string(listed);
 }
 
 std::string DownloadPrefix(const Config& config) {
@@ -366,7 +380,7 @@ struct FileHandle {
 // file with `progress` counting. False with `error` set; `status` is the HTTP status when there was an answer.
 bool HttpGet(const std::string& url, const std::string& user_agent, const wchar_t* accept, std::string* body,
              size_t body_limit, const std::filesystem::path* file, Progress* progress, long& status,
-             std::string& error) {
+             std::string& error, const Hurry* hurry = nullptr) {
   status = 0;
   bool secure = false;
   std::string rest;
@@ -396,6 +410,9 @@ bool HttpGet(const std::string& url, const std::string& user_agent, const wchar_
     return false;
   }
   WinHttpSetTimeouts(session.h, 10000, 10000, 15000, file ? 30000 : 15000);
+  if (hurry) {
+    WinHttpSetTimeouts(session.h, hurry->limit_ms, hurry->limit_ms, hurry->limit_ms, hurry->limit_ms);
+  }
   connect.h = WinHttpConnect(session.h, Widen(host).c_str(), port, 0);
   if (!connect.h) {
     error = "cannot reach " + host + " (error " + std::to_string(GetLastError()) + ")";
@@ -449,8 +466,24 @@ bool HttpGet(const std::string& url, const std::string& user_agent, const wchar_
       error = "cancelled";
       return false;
     }
+    if (hurry && std::chrono::steady_clock::now() >= hurry->until) {  // a server that trickles keeps within every step's limit
+      error = "no answer from " + host + " (timed out)";
+      return false;
+    }
+    DWORD wanted = static_cast<DWORD>(chunk.size());
+    if (hurry) {  // only what is there: a read waits until all it asked for has come, and the clock would not be looked at
+      DWORD there = 0;
+      if (!WinHttpQueryDataAvailable(request.h, &there)) {
+        error = "the download broke off (error " + std::to_string(GetLastError()) + ")";
+        return false;
+      }
+      if (there == 0) {
+        break;
+      }
+      wanted = std::min(wanted, there);
+    }
     DWORD read = 0;
-    if (!WinHttpReadData(request.h, chunk.data(), static_cast<DWORD>(chunk.size()), &read)) {
+    if (!WinHttpReadData(request.h, chunk.data(), wanted, &read)) {
       error = "the download broke off (error " + std::to_string(GetLastError()) + ")";
       return false;
     }
@@ -978,9 +1011,9 @@ bool RunsFromFile(const std::filesystem::path& exe) {
 }
 
 // The list of releases as GitHub's JSON. False with `error` set; `status` is the HTTP status when there was an answer.
-bool FetchReleaseList(const Config& config, std::string& body, long& status, std::string& error) {
-  return HttpGet(ApiUrl(config), config.product + "/" + config.current_version, L"application/vnd.github+json", &body,
-                 kListLimit, nullptr, nullptr, status, error);
+bool FetchReleaseList(const Config& config, std::string& body, long& status, std::string& error, const Hurry* hurry) {
+  return HttpGet(ApiUrl(config, hurry ? kListedInHurry : kListed), config.product + "/" + config.current_version,
+                 L"application/vnd.github+json", &body, kListLimit, nullptr, nullptr, status, error, hurry);
 }
 
 #else  // Linux and macOS: the check only, asked through the system's own curl; nothing is downloaded or installed.
@@ -1146,9 +1179,10 @@ ChildResult RunSystemProgram(const std::vector<std::string>& arguments, std::str
 // The list of releases as GitHub's JSON, asked through curl (part of SteamOS, every desktop Linux and macOS): one
 // GET, no cookie, no token, nothing written to disk. False with `error` set; `status` is the HTTP status when there
 // was an answer.
-bool FetchReleaseList(const Config& config, std::string& body, long& status, std::string& error) {
+bool FetchReleaseList(const Config& config, std::string& body, long& status, std::string& error, const Hurry* hurry) {
   status = 0;
-  const std::string url = ApiUrl(config);
+  const std::string url = ApiUrl(config, hurry ? kListedInHurry : kListed);
+  const int limit_s = hurry ? (hurry->limit_ms + 999) / 1000 : 15;  // whole seconds: curl reads a fraction by the player's language
   const bool test = !TestBase().empty();
   const std::string host = test ? "the test server" : "api.github.com";
   // curl writes the answer, then a line of its own with the HTTP status.
@@ -1163,9 +1197,9 @@ bool FetchReleaseList(const Config& config, std::string& body, long& status, std
       "--proto-redir",
       test ? "=http" : "=https",
       "--connect-timeout",
-      "10",
+      std::to_string(std::min(limit_s, 10)),
       "--max-time",
-      "15",
+      std::to_string(limit_s),
       "--user-agent",
       config.product + "/" + config.current_version,
       "--header",
@@ -1175,7 +1209,7 @@ bool FetchReleaseList(const Config& config, std::string& body, long& status, std
       url,
   };
   std::string output;
-  const ChildResult child = RunSystemProgram(arguments, &output, kListLimit + 16, std::chrono::seconds(20));
+  const ChildResult child = RunSystemProgram(arguments, &output, kListLimit + 16, std::chrono::seconds(hurry ? limit_s + 1 : 20));
   if (!child.started) {
     error = "this system has no curl program to ask GitHub with";
     return false;
@@ -1213,7 +1247,7 @@ bool FetchReleaseList(const Config& config, std::string& body, long& status, std
 
 #endif  // _WIN32
 
-Release RunCheck(const Config& config) {
+Release RunCheck(const Config& config, Hurry* hurry = nullptr) {
   Release release;
   if (!SafeName(config.owner) || !SafeName(config.repo)) {
     release.message = "Could not check for updates: this build names no repository";
@@ -1225,7 +1259,7 @@ Release RunCheck(const Config& config) {
   }
   std::string body, error;
   long status = 0;
-  if (!FetchReleaseList(config, body, status, error)) {
+  if (!FetchReleaseList(config, body, status, error, hurry)) {
     release.message = "Could not check for updates: " + error;
     return release;
   }
@@ -1249,6 +1283,13 @@ Release RunCheck(const Config& config) {
   }
   if (best.empty()) {
     release.message = "Could not check for updates: no release is published yet";
+    if (hurry) {
+      const size_t first = body.find_first_not_of(" \t\r\n"), last = body.find_last_not_of(" \t\r\n");
+      hurry->why = body.find("\"tag_name\"") != std::string::npos ? "pre-releases only, no full release"
+                   : first != std::string::npos && body[first] == '[' && body[last] == ']'
+                       ? "no release is published yet"
+                       : "the answer makes no sense";
+    }
     return release;
   }
   release.tag = best;
@@ -1677,6 +1718,151 @@ std::future<Release> Check(const Config& config) {
   std::future<Release> future = promise.get_future();
   std::thread([promise = std::move(promise), config]() mutable { promise.set_value(RunCheck(config)); }).detach();
   return future;
+}
+
+// The one thing that the request's thread and the others share. The thread holds it too, so it outlives whoever goes first.
+struct StartCheck::Inbox {
+  std::mutex mutex;
+  std::condition_variable arrived;
+  bool wanted = true;  // false: nobody waits any more, and the thread leaves everything as it is
+  bool there = false;
+  Release release;
+  std::string why;
+};
+
+// The program's side of it. The thread never sees this, so the program's log goes when the last StartCheck goes, and on that thread.
+struct StartCheck::State {
+  std::mutex mutex;
+  const std::shared_ptr<Inbox> inbox = std::make_shared<Inbox>();
+  std::string current_version;
+  StartOptions options;
+  std::chrono::steady_clock::time_point until;
+  Found found = Found::kWaiting;
+  Release release;
+
+  ~State() {
+    const std::lock_guard<std::mutex> lock(inbox->mutex);
+    inbox->wanted = false;
+  }
+
+  // What is made of the answer, and the one line about it. Every decision of this check is here.
+  std::string Judge(bool answered, const std::string& why) {
+    const std::string common = "Could not check for updates: ";
+    if (!answered) {
+      const auto ms = options.limit.count();
+      const std::string none = "no answer within " + (ms % 1000 ? std::to_string(ms) + " ms" : std::to_string(ms / 1000) + " s");
+      release = {};
+      release.message = common + none;
+      found = Found::kNothing;
+      return none;
+    }
+    found = Found::kNothing;
+    if (release.status == Release::Status::kError) {
+      return !why.empty()                            ? why
+             : release.message.rfind(common, 0) == 0 ? release.message.substr(common.size())
+                                                     : release.message;
+    }
+    if (release.status == Release::Status::kUpToDate) {
+      return CompareNumbers(current_version, release.tag) == 0
+                 ? "v" + current_version + " is the newest release"
+                 : "v" + current_version + " is newer than the newest release, " + release.tag;
+    }
+    if (!options.skip.empty() && CompareVersions(options.skip, release.tag) == 0) {
+      found = Found::kSkipped;
+      return release.tag + " is out, and the player skipped it";
+    }
+#ifdef _WIN32
+    if (release.zip_url.empty() || release.sha_url.empty()) {  // its page is there a little before its files
+      return release.tag + " is out, but has no download yet that this program can install";
+    }
+#endif
+    found = Found::kNewer;
+    return release.message;
+  }
+};
+
+StartCheck::StartCheck(const Config& config, StartOptions options) : state_(std::make_shared<State>()) {
+  state_->current_version = config.current_version;
+  options.limit = std::clamp(options.limit, std::chrono::milliseconds(1), std::chrono::milliseconds(60000));
+  state_->options = std::move(options);
+  Hurry hurry;
+  hurry.limit_ms = int(state_->options.limit.count());
+  hurry.until = state_->until = std::chrono::steady_clock::now() + state_->options.limit;
+  const auto ask = [inbox = state_->inbox, config, hurry]() mutable {
+    Release release;
+    try {
+      release = RunCheck(config, &hurry);
+    } catch (const std::exception&) {  // no memory: as if no answer had come
+      return;
+    }
+    const std::lock_guard<std::mutex> lock(inbox->mutex);
+    if (!inbox->wanted || std::chrono::steady_clock::now() > hurry.until) {
+      return;  // too late, also where nobody has looked at the clock yet
+    }
+    inbox->release = std::move(release);
+    inbox->why = std::move(hurry.why);
+    inbox->there = true;
+    inbox->arrived.notify_all();
+  };
+  try {
+    std::thread(ask).detach();
+  } catch (const std::system_error&) {
+    state_->inbox->release.message = "Could not check for updates: the system gives no thread to ask on";
+    state_->inbox->there = true;
+  }
+}
+
+StartCheck::Found StartCheck::Look() const {
+  if (!state_) {
+    return Found::kNothing;
+  }
+  std::string line;
+  {
+    const std::lock_guard<std::mutex> lock(state_->mutex);
+    if (state_->found != Found::kWaiting) {
+      return state_->found;
+    }
+    bool there = false;
+    std::string why;
+    {
+      const std::lock_guard<std::mutex> box(state_->inbox->mutex);
+      there = state_->inbox->there;
+      if (!there && std::chrono::steady_clock::now() < state_->until) {
+        return Found::kWaiting;
+      }
+      state_->inbox->wanted = false;
+      if (there) {
+        state_->release = state_->inbox->release;
+        why = state_->inbox->why;
+      }
+    }
+    line = "update check at start: " + state_->Judge(there, why);
+  }
+  if (state_->options.log) {  // with no lock held; `found` is decided, so nobody gets here again
+    state_->options.log(line);
+  }
+  return Look();
+}
+
+StartCheck::Found StartCheck::Wait() const {
+  if (state_) {
+    std::unique_lock<std::mutex> box(state_->inbox->mutex);
+    state_->inbox->arrived.wait_until(box, state_->until, [this] { return state_->inbox->there || !state_->inbox->wanted; });
+  }
+  Found found = Look();
+  while (found == Found::kWaiting) {  // the clock has a moment to go
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    found = Look();
+  }
+  return found;
+}
+
+Release StartCheck::release() const {
+  if (!state_) {
+    return {};
+  }
+  const std::lock_guard<std::mutex> lock(state_->mutex);
+  return state_->release;
 }
 
 std::future<InstallResult> DownloadAndInstall(const Config& config, const Release& release,

@@ -36,6 +36,10 @@ class LocalServer {
     size_t cut_after = std::string::npos;  // the connection is closed after so many bytes of the body
     bool say_length = true;                // false: no Content-Length, so that the end of the connection is the end of the body
     bool slow = false;                     // in pieces, with a rest after each
+    size_t piece = 64 * 1024;              // how large these are
+    bool slow_head = false;                // the lines before the body come slowly, for 50 s
+    int after_ms = 0;                     // it begins to answer only then
+    bool never = false;                    // the request is taken and nothing comes, for as long as the server lives
   };
 
   LocalServer() {
@@ -96,6 +100,7 @@ class LocalServer {
     std::lock_guard<std::mutex> lock(mutex_);
     return requests_;
   }
+  int busy() const { return busy_; }  // connections that are still open
   int asked_for(const std::string& text) const {
     int n = 0;
     for (const std::string& r : requests()) {
@@ -121,9 +126,11 @@ class LocalServer {
       if (client == kNone) {
         return;
       }
+      ++busy_;
       answering_.emplace_back([this, client] {
         answer(client);
         shut(client);
+        --busy_;
       });
     }
   }
@@ -162,16 +169,30 @@ class LocalServer {
         a = it->second;
       }
     }
+    const auto begin = std::chrono::steady_clock::now() + std::chrono::milliseconds(a.after_ms);
+    while (!stop_ && (a.never || std::chrono::steady_clock::now() < begin)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (a.never) {
+      return;
+    }
     std::string head = "HTTP/1.1 " + std::to_string(a.status) + " Answer\r\nConnection: close\r\n";
     if (a.say_length) {
       head += "Content-Length: " + std::to_string(a.body.size()) + "\r\n";
+    }
+    for (int i = 0; a.slow_head && !stop_ && i < 1000; ++i) {  // one line after the other, and never the last one
+      if (!send_all(client, head.data(), head.size())) {
+        return;
+      }
+      head = "X-Line: more\r\n";
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     head += "\r\n";
     if (!send_all(client, head.data(), head.size())) {
       return;
     }
     const size_t size = std::min(a.body.size(), a.cut_after);
-    const size_t step = a.slow ? 64 * 1024 : std::max<size_t>(size, 1);
+    const size_t step = a.slow ? a.piece : std::max<size_t>(size, 1);
     for (size_t i = 0; i < size && !stop_; i += step) {
       if (!send_all(client, a.body.data() + i, std::min(step, size - i))) {
         return;
@@ -192,6 +213,7 @@ class LocalServer {
   Socket listen_ = kNone;
   int port_ = 0;
   std::atomic<bool> stop_{false};
+  std::atomic<int> busy_{0};
   std::thread accepting_;
   std::vector<std::thread> answering_;  // touched by the accepting thread, and after its end by the destructor
   mutable std::mutex mutex_;

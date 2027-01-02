@@ -9,6 +9,7 @@
  * What it does, and only when asked (nothing here runs by itself):
  *   Check     one HTTPS GET of api.github.com/repos/<owner>/<repo>/releases (the list: "latest" skips
  *             pre-releases). It sends no cookie and no token, only a User-Agent of "<product>/<version>".
+ *   StartCheck  the same question for a program that asks at every start: 3 s for all of it, and then it is over.
  *   Install   downloads <asset_prefix><tag>.zip and its .sha256 from that release, checks the SHA-256, unpacks the
  *             zip with Windows' own tar.exe, checks every file against the zip's own list (there, size, CRC-32), has
  *             them written through to the disk, then replaces every file the bundle holds (never the ones in
@@ -59,7 +60,8 @@
  *
  * Testing without a network: set the environment variable RECOMP_UPDATE_TEST_URL to http://127.0.0.1:<port> and
  * serve /repos/<owner>/<repo>/releases plus the assets from there. No other host is accepted: with any other value the check
- * answers with an error and asks nobody. OpenInBrowser opens nothing and answers false while the variable is set. Only with a
+ * answers with an error and asks nobody. (One value more is taken, http://no-such-name:1, for a name that is not found: the
+ * name that is really asked for is longer than names may be, so the system refuses it by itself and asks nobody either.) OpenInBrowser opens nothing and answers false while the variable is set. Only with a
  * right value (HasStandIn)
  * RECOMP_UPDATE_TEST_SWAP is looked at too, one or several of these with commas between: "wait:<ms>" waits before the install
  * begins; "hold:<ms>" stops for that long half-way through the swap; "die:<n>" ends the process on the spot after n steps (two
@@ -78,8 +80,10 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -130,6 +134,50 @@ int CompareVersions(const std::string& a, const std::string& b);
 // Starts the request on a thread of its own and returns at once. On Windows the limits are per step (10 s to find the address, 10 s
 // to connect, 15 s for each send and each read); elsewhere 15 s for all of it.
 std::future<Release> Check(const Config& config);
+
+// The check that a program makes by itself, once at its start, and may even wait for: one time limit for all of it. In the same way as
+// Check it asks for the releases, but a shorter list of them, and only a newer FULL release is worth a word to the player. Everything else
+// is one line for the log and nothing on the screen.
+//
+//   start_ = pmenu::update::StartCheck(config, options);       // once, early: after FinishInterrupted and CleanUp
+//   switch (start_.Look()) { case kWaiting: ... }              // now and then; or start_.Wait()
+//
+// Nobody waits for the request itself: no HTTP call here can be broken off from outside. At the limit, or when the last copy of this object
+// goes, the request is let go of. Its thread has nothing but a small box of its own, which it then no longer writes to, and its steps have
+// the same limit, so it ends soon after by itself (on Windows not while a server sends the lines before its answer one by one and never
+// stops; it does no harm then either). It never keeps the program from ending (HoldExit is about an exchange of files and does
+// not know of it), and it calls nothing of the program's.
+//
+// The object is a handle: copies are the same one question, and may be used from different threads. Made without arguments it asks nobody and
+// answers kNothing, which is right for a program whose player has switched the check off.
+struct StartOptions {
+  std::string skip;                              // the release the player does not want to be asked about, as he was shown it ("v1.3.7"); ""
+  std::function<void(const std::string& line)> log;   // called once, from Look or Wait, with what came of it
+  std::chrono::milliseconds limit{3000};         // for all of it, from the object's making on
+};
+
+class StartCheck {
+ public:
+  enum class Found {
+    kWaiting,  // no answer yet, and there is still time
+    kNothing,  // nothing to tell the player; release().message has the reason
+    kSkipped,  // a newer one, and it is the one the player skipped: an updates page may show it, nobody asks about it
+    kNewer,    // a newer one. On Windows it can be installed (one whose files are not there yet is kNothing)
+  };
+
+  StartCheck() = default;
+  StartCheck(const Config& config, StartOptions options);
+
+  Found Look() const;         // at once
+  Found Wait() const;         // blocks until it is not kWaiting any more: at most until the limit
+  // What was answered, for a page that shows it without asking again. After any answer but kWaiting; kError when there was none.
+  Release release() const;
+
+ private:
+  struct Inbox;
+  struct State;
+  std::shared_ptr<State> state_;
+};
 
 // Downloads, verifies, unpacks and installs `release` into `exe_dir` on a thread of its own.
 std::future<InstallResult> DownloadAndInstall(const Config& config, const Release& release,
