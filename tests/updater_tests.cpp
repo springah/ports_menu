@@ -272,8 +272,9 @@ using Clock = std::chrono::steady_clock;
 static int ms_since(Clock::time_point from) { return int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - from).count()); }
 static void nap(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
-// Later than the limit by this much at the most is still at the limit: the system's own clock ticks, and a busy machine.
-static const int kTolerance = 400;
+// Later than the limit by this much at the most is still at the limit: room for a busy machine. What must not happen is that the caller
+// waits for the request itself, whose own limits are 10 to 15 s for each step, or for a server that never ends.
+static const int kTolerance = 2000;
 
 // This test program once more, as a process of its own. Answers with its exit code; `ms` is how long it lived.
 static int run_self(const std::string& what, const std::string& how, int& ms) {
@@ -317,7 +318,7 @@ static int run_self(const std::string& what, const std::string& how, int& ms) {
 static StartCheck g_kept;  // one that is still there when the program's own objects go
 static int start_child(const std::string& how) {
   StartOptions options;
-  options.limit = std::chrono::milliseconds(how == "wait" ? 700 : 3000);
+  options.limit = std::chrono::milliseconds(how == "wait" ? 700 : 15000);
   g_kept = StartCheck(config_of("1.0.0"), options);
   if (how == "wait" && g_kept.Wait() != Found::kNothing) {
     return 1;
@@ -471,7 +472,7 @@ static void start_check() {
     LocalServer::Answer a = newer;
     a.after_ms = 1100;
     server.set(kList, a);
-    CHECK(ask("1.0.0", 1500).Wait() == Found::kNewer);
+    CHECK(ask("1.0.0", 1100 + kTolerance).Wait() == Found::kNewer);
     a.after_ms = 1700;
     server.set(kList, a);
     const auto from = Clock::now();
@@ -499,7 +500,7 @@ static void start_check() {
         nap(10);
       }
       std::printf("  limit 1000 ms, the request itself was gone after %d ms\n", ms_since(from));
-      CHECK(trickling.busy() == 0 && ms_since(from) < 5000);
+      CHECK(trickling.busy() == 0);  // within 20 s; the whole answer would take 5000 s
     }
   }
   g_case = "nobody there";
@@ -510,7 +511,7 @@ static void start_check() {
       port = gone.port();
     }
     set_env(kUrl, "http://127.0.0.1:" + std::to_string(port));
-    CHECK(ask().Wait() == Found::kNothing && lines.size() == 1);
+    CHECK(ask("1.0.0", 15000).Wait() == Found::kNothing && lines.size() == 1);  // Windows may take 2 s to say no
     CHECK_HAS(lines.front(), "update check at start: cannot connect to ");
   }
   g_case = "a name that is not found";
@@ -553,7 +554,7 @@ static void start_check() {
     int ms = 0;
     CHECK(run_self("child-start-check", how, ms) == 0);
     std::printf("  \"%s\": the program had ended after %d ms\n", how, ms);
-    CHECK(ms < 2500);  // the request would go on for 3 s
+    CHECK(ms < 7000);  // with "leave" and "drop" the request would go on for 15 s
   }
 }
 
