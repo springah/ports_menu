@@ -129,6 +129,19 @@ void push_menu_style(const Theme& t, float scale);
 inline void cursor_outline(ImDrawList* dl, ImVec2 a, ImVec2 b, const Theme& t, float s) {
   dl->AddRect(ImVec2(a.x - 1, a.y - 1), ImVec2(b.x + 1, b.y + 1), col(t.accent), t.frame_rounding * s, 0, 2.0f * s);
 }
+// The same for one that lies at the edge of its window, which would cut the outline there: it gets its room on every side that is in
+// sight. On a side that is scrolled out of sight the window goes on cutting.
+inline void cursor_outline_at_edge(ImDrawList* dl, ImVec2 a, ImVec2 b, const Theme& t, float s) {
+  const float room = s + 2.0f;   // half the line, the pixel it stands off, and its soft edge
+  ImVec2 from = dl->GetClipRectMin(), to = dl->GetClipRectMax();
+  if (a.x > from.x - 1.0f) from.x = std::min(from.x, a.x - room);
+  if (a.y > from.y - 1.0f) from.y = std::min(from.y, a.y - room);
+  if (b.x < to.x + 1.0f) to.x = std::max(to.x, b.x + room);
+  if (b.y < to.y + 1.0f) to.y = std::max(to.y, b.y + room);
+  dl->PushClipRect(from, to);
+  cursor_outline(dl, a, b, t, s);
+  dl->PopClipRect();
+}
 
 }  // namespace detail
 }  // namespace pmenu

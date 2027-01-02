@@ -361,7 +361,7 @@ void RowsPage::draw(Menu& menu, const PaneContext& ctx) {
     if (lit > 0.0f) dl->AddRectFilled(a, b, col(t.selected_bg, lit), t.frame_rounding * s);
     // what the marks of this row lie on: the row itself, and its value's frame
     const ImVec4 row_bg = detail::over(t.selected_bg, t.window_bg, lit), frame_bg = detail::over(t.frame_bg, row_bg);
-    if (is_cursor && ctx.focused) detail::cursor_outline(dl, a, b, t, s);
+    if (is_cursor && ctx.focused) detail::cursor_outline_at_edge(dl, a, b, t, s);
 
     // the label
     std::string label = st ? st->label : r.label;
