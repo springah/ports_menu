@@ -416,7 +416,7 @@ host.updates.keeps_previous = config.keep_previous;
   and how to switch that off. The switch is the game's: it makes no `StartCheck` with arguments then. A run that nobody watches, and
   one that a launcher updates, should not ask either.
 
-It is under this library's licence and has no code of anybody else's in it. What it uses of others (Windows' HTTP and
+The whole `files/` part is under this library's licence and has no code of anybody else's in it. What it uses of others (Windows' HTTP and
 checksum calls and its `tar.exe`, `curl` on Linux and macOS) is part of the system, and nothing of it is shipped.
 
 ## Building
