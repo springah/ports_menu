@@ -565,6 +565,16 @@ static void test_question() {
     waits.frames(4);
     CHECK(waits.times(asks) == 1 && waits.shows("there is no connection"));
   }
+  {   // a release whose files are not there yet: not a word of it, and the button asks anew and sees them when they have come
+    Run run({"first", "start", "no-download"});
+    CHECK(run.stand.page() == "setup" && !run.shows("v0.2 is out.") && run.times(asks) == 0);
+    run.say({"newer"});
+    CHECK(run.to("Check for updates"));
+    run.key(ImGuiKey_Enter);
+    CHECK(run.times(asks) == 1 && run.has("Download and install"));
+    Run by_hand({"first", "start", "no-download", "by-hand"});   // where nothing is installed it makes no difference
+    CHECK(by_hand.shows("v0.2 is out. This is v0.1."));
+  }
   {   // up to date: shown without a question to GitHub, until the player wants to know it anew
     Run run({"first", "start", "up-to-date"});
     CHECK(run.to("Check for updates"));

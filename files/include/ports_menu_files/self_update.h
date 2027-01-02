@@ -188,7 +188,8 @@ class StartCheck {
 
   Found Look() const;         // at once
   Found Wait() const;         // blocks until it is not kWaiting any more: at most until the limit
-  // What was answered, for a page that shows it without asking again. After any answer but kWaiting; kError when there was none.
+  // What was answered, for a page that shows it without asking again. After any answer but kWaiting; kError when there was none, and on
+  // Windows also for a release whose files are not there yet: the page then asks anew when the player wants to know.
   Release release() const;
 
  private:

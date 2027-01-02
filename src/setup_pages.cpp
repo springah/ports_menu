@@ -740,6 +740,9 @@ struct SetupPages::Impl {
     if (start_waits && host.updates.at_start(answer)) {
       start_waits = false;
       start_release = std::move(answer);
+      // One that this program could install, but for its files, which are not there yet: nobody is told, and the button asks anew.
+      if (start_release.state == SetupRelease::State::Newer && !start_release.installable && host.updates.installs && host.updates.install)
+        start_release = {};
       const bool newer = start_release.state == SetupRelease::State::Newer;
       question = first && newer && !start_release.skipped && can_install(start_release) && !host.open_updates && host.auto_source.empty();
       if (question) {

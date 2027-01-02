@@ -426,13 +426,18 @@ static void start_check() {
   }
   g_case = "a release whose files are not there yet";
   {
-    server.set(kList, list(release_json(base, kTag, {both[0]})));
-    const StartCheck check = ask();
+    for (const std::vector<std::string>& files : {std::vector<std::string>{}, {both[0]}, {both[1]}, {"Made-Up-Game-Deck-v9.9.9.AppImage"}}) {
+      server.set(kList, list(release_json(base, kTag, files)));
+      const StartCheck check = ask();
 #ifdef _WIN32
-    CHECK(check.Wait() == Found::kNothing && said("v9.9.9 is out, but has no download yet that this program can install"));
+      CHECK(check.Wait() == Found::kNothing && said("v9.9.9 is out but its files are not there yet"));
+      CHECK(check.release().status == Release::Status::kError && check.release().tag.empty());  // no page keeps it
 #else
-    CHECK(check.Wait() == Found::kNewer && said("v9.9.9 is available (this is v1.0.0)"));  // the player gets it from its page
+      CHECK(check.Wait() == Found::kNewer && said("v9.9.9 is available (this is v1.0.0)"));  // the player gets it from its page
 #endif
+    }
+    server.set(kList, newer);
+    CHECK(ask().Wait() == Found::kNewer);  // and then they are there
   }
   g_case = "answers that are no list";
   for (const auto& [status, words] : std::vector<std::pair<int, std::string>>{{404, "this project's releases are not public"},

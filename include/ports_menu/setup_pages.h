@@ -253,6 +253,7 @@ struct SetupUpdates {
   // on with install and, when that has worked, with restart, by itself; "Not now", Escape and B leave it at that; "Skip this version"
   // calls `skip` first. It is asked once. Where nothing can be installed there is none (setup_update_notice is for that), nor with
   // open_updates, auto_source or `off`. An answer that comes later is a line on the Setup page: nothing moves under the player's hands.
+  // A newer one that is not `installable`, where others are installed, has no files yet: it counts as Failed.
   std::function<bool(SetupRelease&)> at_start;
   std::function<void(const std::string& tag)> skip;         // not to be asked about this one again: the game writes it down; empty: no button
   bool keeps_previous = false;                              // the updater keeps the version before (its Config::keep_previous): says so

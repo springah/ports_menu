@@ -1876,15 +1876,19 @@ struct StartCheck::State {
                  ? "v" + current_version + " is the newest release"
                  : "v" + current_version + " is newer than the newest release, " + release.tag;
     }
+#ifdef _WIN32
+    if (release.zip_url.empty() || release.sha_url.empty()) {  // its page is there a little before its files
+      // No answer worth keeping: a page that showed it all through this run would not see the files come.
+      const std::string early = release.tag + " is out but its files are not there yet";
+      release = {};
+      release.message = common + early;
+      return early;
+    }
+#endif
     if (!options.skip.empty() && CompareVersions(options.skip, release.tag) == 0) {
       found = Found::kSkipped;
       return release.tag + " is out, and the player skipped it";
     }
-#ifdef _WIN32
-    if (release.zip_url.empty() || release.sha_url.empty()) {  // its page is there a little before its files
-      return release.tag + " is out, but has no download yet that this program can install";
-    }
-#endif
     found = Found::kNewer;
     return release.message;
   }
