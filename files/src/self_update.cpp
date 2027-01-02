@@ -1394,7 +1394,7 @@ Release RunCheck(const Config& config, Hurry* hurry = nullptr) {
     release.message = "Could not check for updates: no release is published yet";
     if (hurry) {
       const size_t first = body.find_first_not_of(" \t\r\n"), last = body.find_last_not_of(" \t\r\n");
-      hurry->why = body.find("\"tag_name\"") != std::string::npos ? "pre-releases only, no full release"
+      hurry->why = body.find("\"tag_name\"") != std::string::npos ? "no full release among the five newest"  // kListedInHurry
                    : first != std::string::npos && body[first] == '[' && body[last] == ']'
                        ? "no release is published yet"
                        : "the answer makes no sense";

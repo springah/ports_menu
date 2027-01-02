@@ -416,7 +416,7 @@ static void start_check() {
     CHECK(ask("9.9.9").Wait() == Found::kNothing && said("v9.9.9 is the newest release"));
     CHECK(ask("10.0.0").Wait() == Found::kNothing && said("v10.0.0 is newer than the newest release, v9.9.9"));
     server.set(kList, list(release_json(base, kTag, both, true) + "," + release_json(base, "v9.9.10-rc1", both)));
-    CHECK(ask().Wait() == Found::kNothing && said("pre-releases only, no full release"));
+    CHECK(ask().Wait() == Found::kNothing && said("no full release among the five newest"));
     server.set(kList, text("[]"));
     CHECK(ask().Wait() == Found::kNothing && said("no release is published yet"));
     for (const char* nonsense : {"<html>log in to this network</html>", "", "{}"}) {
