@@ -969,7 +969,34 @@ static std::string running_copy(const std::string& version) {
   if (data.size() < 1100000) {
     data.resize(1100000, '\0');  // a smaller one is not taken for a program
   }
+  if (version != "1.0.0") {
+    // Two builds have two times in their headers, and that is what Waiting tells them apart by.
+    uint32_t at = 0;
+    std::memcpy(&at, &data[offsetof(IMAGE_DOS_HEADER, e_lfanew)], sizeof(at));
+    data[at + offsetof(IMAGE_NT_HEADERS, FileHeader.TimeDateStamp)] ^= 1;
+  }
   return data + "version " + version;
+}
+
+// The program in the folder, with these arguments; until it has ended. Answers with its exit code.
+static DWORD run_program(const fs::path& dir, const std::wstring& arguments) {
+  const fs::path exe = dir / "game.exe";
+  std::wstring command = L"\"" + exe.wstring() + L"\" as-game" + arguments;
+  STARTUPINFOW startup = {};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION process = {};
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
+    return 98;
+  }
+  DWORD code = 0;
+  if (WaitForSingleObject(process.hProcess, 60000) != WAIT_OBJECT_0) {
+    TerminateProcess(process.hProcess, 99);
+    WaitForSingleObject(process.hProcess, 5000);
+  }
+  GetExitCodeProcess(process.hProcess, &code);
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  return code;
 }
 
 static void running(const fs::path& work) {
@@ -991,24 +1018,16 @@ static void running(const fs::path& work) {
   }
   const fs::path log = work / "running.txt";
   set_env("PMENU_UPDATER_TEST_LOG", log.string());
-  const fs::path exe = it.dir / "game.exe";
-  std::wstring command = L"\"" + exe.wstring() + L"\" as-game --update --from=here --from there \"--word=a \\\"quoted\\\" one\\\\\" --empty=";
-  STARTUPINFOW startup = {};
-  startup.cb = sizeof(startup);
-  PROCESS_INFORMATION process = {};
-  const bool started =
-      CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
-  CHECK(started);
-  if (!started) {
-    return;
-  }
-  CHECK(it.ended(process) == 0);
+  // "onestep": the install fails if Windows does not let the place of the running program, or of its library, be taken in one step.
+  set_env(kSwap, "onestep");
+  CHECK(run_program(it.dir, L" --update --from=here --from there \"--word=a \\\"quoted\\\" one\\\\\" --empty=") == 0);
   CHECK(wait_for([&] { return read(log).find("9.9.9 ends") != std::string::npos; }, 30));
   const std::string said = read(log);
   CHECK(said ==
         "1.0.0 starts [as-game][--update][--from=here][--from][there][--word=a \"quoted\" one\\][--empty=]\n"
         "1.0.0 found: 0 \n"
         "1.0.0 has its library loaded\n"
+        "1.0.0 can have a second name: 1\n"
         "1.0.0 installs: 1 Updated to v9.9.9. Restart to use it.\n"
         "1.0.0 waiting: 1\n"
         "1.0.0 starts the new one: 1\n"
@@ -1023,6 +1042,36 @@ static void running(const fs::path& work) {
   for (const std::string& name : left_over(found)) {
     std::printf("  left: %s\n", name.c_str());
   }
+
+  // Another start checks the files and removes the list while the old program still runs: that one is still not to go on.
+  g_case = "another start has finished the update meanwhile";
+  std::printf("-- %s\n", g_case.c_str());
+  CHECK(wait_for([&] { return DeleteFileW((it.dir / "game.exe").c_str()) != 0; }));  // the program of before has ended
+  for (const auto& [name, data] : old_files) {
+    write(it.dir / name, data);
+  }
+  fs::remove(it.dir / "part_new.dll");
+  fs::remove(log);
+  CHECK(run_program(it.dir, L" --update --other-start") == 0);
+  const std::string then = read(log);
+  CHECK(then ==
+        "1.0.0 starts [as-game][--update][--other-start]\n"
+        "1.0.0 found: 0 \n"
+        "1.0.0 has its library loaded\n"
+        "1.0.0 can have a second name: 1\n"
+        "1.0.0 installs: 1 Updated to v9.9.9. Restart to use it.\n"
+        "1.0.0 waiting: 1\n"
+        "9.9.9 starts [as-game]\n"
+        "9.9.9 found: 0 the update to v9.9.9 is whole: 4 program file(s) checked, finished\n"
+        "9.9.9 ends\n"
+        "1.0.0 the other start: 0, the list is there: 0, waiting: 1\n"
+        "1.0.0 ends\n" ||
+        (std::printf("%s", then.c_str()), false));
+  // What the old program still had open went onto the list of old files, and goes with the next start.
+  CHECK(left_over(look(it.dir)) == std::vector<std::string>({"_update_old.txt", "game.exe.old", "part_a.dll.old"}));
+  CHECK(run_program(it.dir, L"") == 0);
+  CHECK(look(it.dir) == new_files);
+  set_env(kSwap, "");
   fs::remove(log);
 }
 
@@ -1035,11 +1084,12 @@ static int as_game(int argc, wchar_t** argv) {
     std::ofstream(log_name != nullptr ? log_name : "", std::ios::binary | std::ios::app) << version << " " << line << "\n";
   };
   std::string arguments;
-  bool update = false;
+  bool update = false, other_start = false;
   for (int i = 1; i < argc; ++i) {
     const auto a = fs::path(argv[i]).u8string();
     arguments += "[" + std::string(a.begin(), a.end()) + "]";
     update = update || std::wcscmp(argv[i], L"--update") == 0;
+    other_start = other_start || std::wcscmp(argv[i], L"--other-start") == 0;
   }
   if (!update) {
     Sleep(300);  // after the old one's last line
@@ -1061,12 +1111,23 @@ static int as_game(int argc, wchar_t** argv) {
         !DeleteFileW((dir / "part_a.dll").c_str())) {
       say("has its library loaded");
     }
+    // With that and with "onestep" the updater has no other way than the one step: it takes two without asking only where the disk
+    // has no second names.
+    const fs::path second = dir.parent_path() / "second name";
+    say("can have a second name: " +
+        std::to_string(CreateHardLinkW(second.c_str(), exe.c_str(), nullptr) != 0 && DeleteFileW(second.c_str()) != 0));
     const InstallResult result = DownloadAndInstall(config, Check(config).get(), dir, nullptr).get();
     say("installs: " + std::to_string(result.ok) + " " + result.message);
     say("waiting: " + std::to_string(Waiting(dir)));
-    std::string why;
-    const bool started = result.ok && Relaunch(config, dir, {"--update", "--from="}, &why, {"--after the update"});
-    say("starts the new one: " + std::to_string(started) + why);
+    if (other_start) {
+      const DWORD code = run_program(dir, L"");
+      say("the other start: " + std::to_string(code) + ", the list is there: " + std::to_string(fs::exists(dir / "_update_swap.txt")) +
+          ", waiting: " + std::to_string(Waiting(dir)));
+    } else {
+      std::string why;
+      const bool started = result.ok && Relaunch(config, dir, {"--update", "--from="}, &why, {"--after the update"});
+      say("starts the new one: " + std::to_string(started) + why);
+    }
   }
   say("ends");
   return 0;
@@ -1117,6 +1178,9 @@ int main() {
   wchar_t** const argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // no box of Windows' own either
   const std::wstring what = argc > 1 ? argv[1] : L"";
+  if ((what == L"as-game" || what.rfind(L"child-", 0) == 0) && !HasStandIn()) {
+    return 2;  // started by hand, without the tests' server: these would ask the real service
+  }
   if (what == L"as-game") {
     return as_game(argc, argv);
   }
