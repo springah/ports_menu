@@ -9,7 +9,15 @@ add_library(ports_menu_files STATIC
   src/self_update.cpp
   src/tar_extract.cpp)
 target_include_directories(ports_menu_files PUBLIC include)
-target_compile_features(ports_menu_files PUBLIC cxx_std_17 PRIVATE cxx_std_23)   # built as the games have built these files
+# Built as the ports have built these files, with clang++: C++23 and these three options. They set them on their own program, from
+# where they do not reach a library.
+target_compile_features(ports_menu_files PUBLIC cxx_std_17 PRIVATE cxx_std_23)
+if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU" OR NOT MSVC)   # not for cl and clang-cl, which spell them otherwise
+  target_compile_options(ports_menu_files PRIVATE -fno-strict-aliasing -fno-char8_t)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(ports_menu_files PRIVATE -ffp-model=strict)   # GCC has no such option
+  endif()
+endif()
 if(WIN32)
   target_compile_definitions(ports_menu_files PRIVATE _CRT_SECURE_NO_WARNINGS)   # getenv, _wfopen
   # The download, the SHA-256, the shell that opens a page; the file dialog
