@@ -11,6 +11,10 @@
 
 namespace testhost {
 
+// A text with paths in it, written as Windows has them, as the system it runs on has them: "D:\Games\game" is "/Games/game" elsewhere.
+// (There a backslash is a letter like any other, and the whole of it would be the name of one file.)
+std::string here(std::string text);
+
 class SetupStand {
  public:
   explicit SetupStand(std::vector<std::string>& log);

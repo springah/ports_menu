@@ -16,10 +16,20 @@ using namespace pmenu;
 namespace fs = std::filesystem;
 
 namespace {
-const char* const kLongPath = "D:\\Games\\Stand-in Collection\\a folder with a long name\\another folder under it\\unpacked\\stand-in game";
+const std::string kLongPath = here("D:\\Games\\Stand-in Collection\\a folder with a long name\\another folder under it\\unpacked\\stand-in game");
+const std::string kPackage = here("D:\\Downloads\\0123456789ABCDEF"), kGame = here("D:\\Games\\Stand-in\\game");
 constexpr int kSteps = 60;   // pictures: one second
 constexpr uint64_t kMegabyte = 1ull << 20;
 }  // namespace
+
+std::string here(std::string text) {
+#ifndef _WIN32
+  for (const char* drive : {"C:\\", "D:\\"})
+    for (size_t at; (at = text.find(drive)) != std::string::npos;) text.replace(at, 3, "/");
+  std::replace(text.begin(), text.end(), '\\', '/');
+#endif
+  return text;
+}
 
 // The fake install goes one step with every picture, and the picture waits for it: so a script sees the same every time. Its own
 // thread it has all the same, as a real one.
@@ -64,17 +74,17 @@ struct SetupStand::Work {
     if (how == "throws") throw std::runtime_error("the disk is full");
     if (how == "ok") {
       result.kind = SetupResult::Kind::Ok;
-      result.headline = no_copy ? std::string("Ready to play from ") + kLongPath + ". Nothing was copied; that folder must stay where it is."
-                                : "Stand-in Game is installed in D:\\Games\\Stand-in\\game (694 files, 1.2 GB).";
+      result.headline = no_copy ? "Ready to play from " + kLongPath + ". Nothing was copied; that folder must stay where it is."
+                                : "Stand-in Game is installed in " + kGame + " (694 files, 1.2 GB).";
       result.lines = {{Tone::Normal, "Read files\\ (694 file(s), 1.2 GB)."},
                       {Tone::Good, "Found the game's program, and it is the right version."},
                       {Tone::Marker, "2 files were not needed and stay where they are."},
                       {Tone::Good, result.headline}};
-      result.game_root = no_copy ? kLongPath : "D:\\Games\\Stand-in\\game";
+      result.game_root = no_copy ? kLongPath : kGame;
       result.remember = no_copy ? SetupResult::Remember::Set : SetupResult::Remember::Clear;
     } else if (how == "fails") {
-      result.headline = "The install stopped: D:\\Downloads\\0123456789ABCDEF is damaged, it ends too early. Nothing was changed.";
-      result.lines = {{Tone::Normal, "Read files\\ (694 file(s), 1.2 GB)."}, {Tone::Bad, "D:\\Downloads\\0123456789ABCDEF ends too early."}};
+      result.headline = "The install stopped: " + kPackage + " is damaged, it ends too early. Nothing was changed.";
+      result.lines = {{Tone::Normal, "Read files\\ (694 file(s), 1.2 GB)."}, {Tone::Bad, kPackage + " ends too early."}};
     } else if (how == "nothing") {
       result.kind = SetupResult::Kind::Nothing;   // (without a headline: the library's own)
     } else {
@@ -106,8 +116,8 @@ SetupStand::SetupStand(std::vector<std::string>& log) : log_(log), work_(std::ma
   host_.size = "about 1.2 GB";
   host_.program = "standin.exe";
   host_.settings = "standin.ini";
-  host_.game_root = host_.install_root = "D:\\Games\\Stand-in\\game";
-  host_.drop_folder = "D:\\Games\\Stand-in\\gamedata";
+  host_.game_root = host_.install_root = kGame;
+  host_.drop_folder = here("D:\\Games\\Stand-in\\gamedata");
 }
 
 SetupStand::~SetupStand() {
@@ -136,19 +146,20 @@ bool SetupStand::say(const std::string& word) {
   else if (word == "damaged") {
     host_.reason = SetupReason::Asked;
     has_game_ = damaged_ = true;
-    host_.damaged = "Stand-in Game did not start: one of its files is damaged.\n\ndata\\level7.bin\nin D:\\Games\\Stand-in\\game\n\nAdd your game files "
-                    "again with the button below, and install them: your game package, or the folder it was unpacked to. The files that are "
-                    "there now are kept (in a folder named game.before, if they are replaced). Your settings and saves stay.";
+    host_.damaged = here("Stand-in Game did not start: one of its files is damaged.\n\ndata\\level7.bin\nin D:\\Games\\Stand-in\\game\n\nAdd your "
+                         "game files again with the button below, and install them: your game package, or the folder it was unpacked to. The "
+                         "files that are there now are kept (in a folder named game.before, if they are replaced). Your settings and saves "
+                         "stay.");
   } else if (word == "cannot-start") why_not_ = "Stand-in Game did not start: one of its files is missing.";   // asked at "Play"
   else if (word == "files") files_ = true;
   else if (word == "in-place") in_place_ = true;
-  else if (word == "old-saves") host_.warning =
+  else if (word == "old-saves") host_.warning = here(
       "Your earlier saves are still in C:\\Users\\Player\\Documents\\stand-in, and this start uses D:\\Games\\Stand-in\\saves: to go on with them, "
-      "quit, copy what is in the first folder into the second, and start again.";
+      "quit, copy what is in the first folder into the second, and start again.");
   else if (word == "launcher") host_.updates.off = "The launcher started the game and updates it (the variable STAND_IN_LAUNCHER is set).";
   else if (word == "no-chooser") host_.choose = nullptr, chooser_ = "none", host_.opens_archives = false;
-  else if (word == "working") host_.auto_source = "D:\\Downloads\\0123456789ABCDEF", work_->stand(true);
-  else if (word == "done") host_.auto_source = "D:\\Downloads\\0123456789ABCDEF", host_.stay_on_result = true, work_->at_once = true;
+  else if (word == "working") host_.auto_source = kPackage, work_->stand(true);
+  else if (word == "done") host_.auto_source = kPackage, host_.stay_on_result = true, work_->at_once = true;
   else if (word == "updates") host_.open_updates = true, host_.reason = SetupReason::Asked;
   else if (word == "by-hand") host_.updates.installs = false;
   else if (word == "no-browser") browser_ = false;
@@ -158,7 +169,7 @@ bool SetupStand::say(const std::string& word) {
   else if (word == "chooser-closed") chooser_ = "closed";
   else if (word == "chooser-fails") chooser_ = "fails";
   else if (word == "add") pages_ ? pages_->add_source(kLongPath) : void();   // as if dropped on the window
-  else if (word == "add-nothing") pages_ ? pages_->add_source("D:\\Downloads\\nothing here") : void();
+  else if (word == "add-nothing") pages_ ? pages_->add_source(here("D:\\Downloads\\nothing here")) : void();
   else if (word == "look-again") pages_ ? pages_->look_again() : void();
   else if (word == "put-right") damaged_ = false, why_not_.clear();
   // the install
@@ -226,13 +237,13 @@ void SetupStand::fill_host() {
         error = "The system could not open its dialog (code 5). Type the path instead.";
         return SetupChoice::Failed;
       }
-      path = "D:\\Downloads\\0123456789ABCDEF";
+      path = kPackage;
       return SetupChoice::Chosen;
     };
   }
   if (files_) {
     host_.sources.push_back({host_.drop_folder, "gamedata\\  (694 file(s), 1.2 GB)", true});
-    for (const std::string& path : {std::string(kLongPath), std::string("D:\\Downloads\\0123456789ABCDEF")}) {
+    for (const std::string& path : {kLongPath, kPackage}) {
       host_.sources.push_back(host_.describe(path));
       host_.sources.back().path = path;
     }

@@ -19,6 +19,7 @@
 #include "setup_window.h"
 
 using namespace pmenu;
+using testhost::here;
 using testhost::SetupStand;
 
 static int g_checks = 0, g_fails = 0;
@@ -184,8 +185,9 @@ static void test_every_state() {
     CHECK((cursor() != 0) == (state.cursor[0] != 0));
     CHECK(run.stand.all_buttons_seen());
     const std::string text = run.text();
-    CHECK(text.find(state.says) != std::string::npos);
-    if (text.find(state.says) == std::string::npos) std::printf("---- %s\n----\n", text.c_str());
+    const bool says = text.find(here(state.says)) != std::string::npos;
+    CHECK(says);
+    if (!says) std::printf("---- %s\n----\n", text.c_str());
     bool filled = text.find("()") == std::string::npos;   // (the log writes a box as "{ what is in it }")
     for (size_t at = 0; (at = text.find('{', at)) != std::string::npos; ++at) filled = filled && text[at + 1] == ' ';
     CHECK(filled);
@@ -299,16 +301,16 @@ static void test_install() {
     CHECK(run.stand.focus() == "Add a file...");
     CHECK(run.to("Play"));
     run.key(ImGuiKey_Enter);
-    CHECK(run.stand.page() == "finished" && run.times("setup: play from D:\\Games\\Stand-in\\game") == 1);
+    CHECK(run.stand.page() == "finished" && run.times(here("setup: play from D:\\Games\\Stand-in\\game")) == 1);
   }
   {   // played from where it is
     Run run({"first", "files", "in-place"});
     run.key(ImGuiKey_RightArrow);
     run.key(ImGuiKey_Enter);
     CHECK(run.wait_for("done") && run.logged("set-up (play from where it is) started from 3 source(s)"));
-    CHECK(run.logged("remember \"D:\\Games\\Stand-in Collection"));
+    CHECK(run.logged(here("remember \"D:\\Games\\Stand-in Collection")));
     run.key(ImGuiKey_Enter);
-    CHECK(run.logged("play from D:\\Games\\Stand-in Collection"));
+    CHECK(run.logged(here("play from D:\\Games\\Stand-in Collection")));
   }
   for (const ImGuiKey way_out : {ImGuiKey_Enter, ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceRight, ImGuiKey_Escape}) {   // cancelled
     Run run({"first", "files", "install-stands"});
@@ -334,11 +336,11 @@ static void test_install() {
     Run run({"asked"});
     CHECK(run.stand.page() == "setup");
     Run named;
-    named.stand.host().auto_source = "D:\\Downloads\\0123456789ABCDEF";
+    named.stand.host().auto_source = here("D:\\Downloads\\0123456789ABCDEF");
     named.frames(3);
     CHECK(named.wait_for("finished") && named.logged("scripted set-up from") && named.logged("play from"));
     Run fails;
-    fails.stand.host().auto_source = "D:\\Downloads\\0123456789ABCDEF";
+    fails.stand.host().auto_source = here("D:\\Downloads\\0123456789ABCDEF");
     fails.say({"install-refused"});
     fails.frames(3);
     CHECK(fails.wait_for("done") && fails.logged("did not produce a game (refused)") && !fails.logged("play from"));
@@ -621,7 +623,7 @@ static void test_words() {
   run.stand.host().words.install = "Copy {name}";   // one sentence of the game's own, the others stay
   run.stand.host().words.damaged_own_change = "If you changed it yourself, say so.";
   run.stand.host().size.clear();
-  run.stand.host().install_root = "D:\\{name}";
+  run.stand.host().install_root = here("D:\\{name}");
   run.say({"asked", "damaged-game", "files", "in-place"});
   run.frames(3);
   CHECK(run.stand.focus() == "Copy Stand-in Game" && run.has("Play from where it is"));

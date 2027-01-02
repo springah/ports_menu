@@ -61,7 +61,7 @@ expect focus "Add more files"
 key LeftArrow
 key Enter
 expect setup-page finished
-expect log-count "setup: play from D:\Games\Stand-in\game" 1
+expect log-count "setup: play from " 1
 expect quit no
 
 # the list of files is one item; A goes into it, B out again; the small buttons take the cursor
