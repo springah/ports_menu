@@ -1,6 +1,6 @@
 /**
  * @file        self_update.cpp
- * @brief       See self_update.h. SHARED between the recomp ports: keep the copies identical.
+ * @brief       See self_update.h. SHARED between the recomp ports: the one copy, built from here.
  */
 #include "ports_menu_files/self_update.h"
 

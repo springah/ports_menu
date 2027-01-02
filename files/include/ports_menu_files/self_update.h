@@ -3,8 +3,8 @@
  * @brief       Check a GitHub repository's releases for a newer build, download it, and put it in place.
  *
  * SHARED between the recomp ports: this file and self_update.cpp name no game and use nothing from the SDK (Win32
- * or POSIX, and the C++ standard library only). A port supplies a Config and its own user interface. Keep the copies in the
- * sibling ports identical.
+ * or POSIX, and the C++ standard library only). A port supplies a Config and its own user interface. This is the one
+ * copy: a port builds it from here and keeps none of its own.
  *
  * What it does, and only when asked (nothing here runs by itself):
  *   Check     one HTTPS GET of api.github.com/repos/<owner>/<repo>/releases (the list: "latest" skips
