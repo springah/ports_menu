@@ -351,11 +351,13 @@ static void test_text_size_words() {
   check_same("small picked", Game::file(), "[Display]\r\nsettings_text_size = small  # mine\r\n");
   CHECK(g.model.step("menu_text_size", -1) && !g.model.step("menu_text_size", -1) && g.model.get("menu_text_size") == "tiny");
 
-  for (const auto& [word, shown] : {std::pair{"tiny", "Tiny"}, {"small", "Small"}, {"normal", "Normal"}, {"large", "Large"}, {"huge", "Normal"}}) {
+  for (const auto& [word, shown] : {std::pair{"tiny", "Tiny"}, {"small", "Small"}, {"normal", "Normal"}, {"large", "Large"}, {"huge", "Normal"},
+                                    {"Tiny", "Tiny"}, {"SMALL", "Small"}, {"Normal", "Normal"}, {"Large", "Large"}, {"Larger", "Large"}}) {
     const std::string text = std::string("[Display]\r\nsettings_text_size = ") + word + "\r\n";
     Held one;
     fresh_sdk();
     read_file(text, one);
+    one.text = word;   // a game that holds it as it was typed, capitals and all
     Game game(text, every_row(one));
     check_same(word, game.model.shown("menu_text_size"), shown);
     CHECK(game.save() && game.writes == 0 && Game::file() == text);

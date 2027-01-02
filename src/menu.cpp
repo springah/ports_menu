@@ -71,9 +71,12 @@ ImFont* pick_font(ImFont* const* fonts, int count, ImVec2 display, TextSize size
 }
 
 TextSize text_size_of(std::string_view word) {
-  if (word == "tiny") return TextSize::Tiny;
-  if (word == "small") return TextSize::Small;
-  if (word == "large" || word == "larger") return TextSize::Large;
+  const auto is = [word](std::string_view small) {   // in any case: a word in a file may have been typed by hand
+    return std::equal(word.begin(), word.end(), small.begin(), small.end(), [](char a, char b) { return (a >= 'A' && a <= 'Z' ? a + 32 : a) == b; });
+  };
+  if (is("tiny")) return TextSize::Tiny;
+  if (is("small")) return TextSize::Small;
+  if (is("large") || is("larger")) return TextSize::Large;
   return TextSize::Normal;
 }
 

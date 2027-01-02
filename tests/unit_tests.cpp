@@ -4037,6 +4037,71 @@ static float strongest(const testhost::Canvas& c, ImVec2 from, ImVec2 a, ImVec2 
     for (int x = (int)a.x; x < (int)b.x; ++x) best = std::max(best, std::max(at(x, y), row) / std::min(at(x, y), row));
   return best;
 }
+// The cursor's outline is whole on all four sides of a row, also at the page's edges: on the first row, in the middle, and on one that
+// was scrolled to, at the lower edge, beside the scroll bar. Counted in the picture, in pixels of the outline's own colour.
+static void test_outline_of_a_row() {
+  ImGui::GetIO().AddMousePosEvent(-100.0f, -100.0f);
+  for (const ImVec2 display : {ImVec2(1280, 800), ImVec2(1920, 1080), ImVec2(3440, 1440), ImVec2(3840, 2160)})
+    for (const int count : {4, 30}) {
+      Model m;
+      for (int i = 0; i < count; ++i) m.add({"t" + std::to_string(i), " ", "", Kind::Toggle, "false", {}, 0, 0, 1, "", When::Now, "", "", nullptr});
+      Menu menu(m, nullptr, Hooks());
+      menu.add_category("One", [&] {
+        std::vector<Row> rows;
+        for (int i = 0; i < count; ++i) rows.push_back(Row::setting("t" + std::to_string(i)));
+        return rows;
+      });
+      menu.open();
+      menu.nav(Nav::Right);
+      int row = 0;
+      for (const int want : {0, 2, count - 1}) {
+        for (; row < want; ++row) {
+          menu.nav(Nav::Down);
+          draw_frame(menu, 0.0, display);
+        }
+        for (int i = 0; i < 3; ++i) draw_frame(menu, 0.0, display);
+        testhost::Canvas c(int(display.x), int(display.y));
+        c.render(ImGui::GetDrawData());
+        const ImGuiWindow* const rows = drawn_window("##rows");
+        CHECK(rows != nullptr && (rows->ScrollMax.y > 0.0f) == (count == 30));
+        if (!rows) return;
+        const float s = layout_scale(display), row_h = menu.theme().row_height * s;
+        const float x0 = rows->DC.CursorStartPos.x, x1 = rows->WorkRect.Max.x;
+        // how much of a pixel is outline: its blue, between the highlighted row's and the accent's
+        const float from = menu.theme().selected_bg.z * menu.theme().selected_bg.w + 0.06f, to = menu.theme().accent.z;
+        const auto ink = [&](int x, int y) {
+          const uint32_t p = c.pixels()[size_t(y) * size_t(c.width()) + size_t(x)];
+          return std::clamp((float(p >> 16 & 0xFF) / 255.0f - from) / (to - from), 0.0f, 1.0f);
+        };
+        // down through the label column: where the upper and the lower line begin, and how thick they are
+        const int room = int(3.0f * s) + 2, mid_x = int(x0 + 40.0f * s);
+        std::vector<std::pair<int, float>> lines;
+        bool on = false;
+        for (int y = int(rows->Pos.y) - room; y < int(rows->Pos.y + rows->Size.y) + room; ++y) {
+          const float here = ink(mid_x, y);
+          if (here > 0.05f && !on) lines.push_back({y, 0.0f});
+          on = here > 0.05f;
+          if (on) lines.back().second += here;
+        }
+        const float whole = 2.0f * s - 0.8f;
+        CHECK(lines.size() == 2);
+        if (lines.size() != 2) {
+          std::printf("     %d rows, row %d at %d: %d lines\n", count, want, int(display.x), int(lines.size()));
+          continue;
+        }
+        const int mid_y = (lines[0].first + lines[1].first) / 2;
+        float left = 0.0f, right = 0.0f;
+        for (int x = int(x0) - room; x < int(x0) + room; ++x) left += ink(x, mid_y);
+        for (int x = int(x1) - room; x < int(x1) + room; ++x) right += ink(x, mid_y);
+        const bool all = lines[0].second >= whole && lines[1].second >= whole && left >= whole && right >= whole;
+        CHECK(all && std::fabs(float(lines[1].first - lines[0].first) - (row_h + 2.0f)) <= 1.5f);
+        if (!all)
+          std::printf("     %d rows, row %d at %d: above %.1f, below %.1f, left %.1f, right %.1f of %.1f px\n", count, want, int(display.x),
+                      lines[0].second, lines[1].second, left, right, 2.0f * s);
+      }
+    }
+}
+
 static void test_marks_seen() {
   std::vector<std::pair<const char*, Theme>> themes(4);
   themes[0].first = "default";
@@ -4178,6 +4243,7 @@ int main() {
   test_latch_limit();
   test_done_boxes();
   test_marks_seen();
+  test_outline_of_a_row();
   test_tiny_windows();
   std::printf("%d checks, %d failed\n", g_checks, g_fails);
   return g_fails ? 1 : 0;

@@ -19,7 +19,7 @@ namespace {
 const ImWchar kRanges[] = {0x0020, 0x00FF, 0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2022, 0x2026, 0x2026, 0};
 
 // Added to the width of every letter, as a share of the size. As tall as Roboto Medium's, Noto Sans's text is 3 to 4 hundredths
-// wider, and some values no longer fitted their column at the text size Larger. With this it is about as wide.
+// wider, and some values no longer fitted their column with the largest text. With this it is about as wide.
 constexpr float kLetterSpacing = -0.015f;
 
 }  // namespace
