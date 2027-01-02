@@ -8,7 +8,8 @@ achievements list or an updates page; actions such as Quit), and the rows of the
 It works with a pad alone (D-pad or stick, A, B, LB / RB), with the keyboard, and with the mouse.
 
 The menu itself needs only Dear ImGui and a C++17 compiler. A second part, in `rexglue/`, is optional and only for games
-on the ReXGlue SDK.
+on the ReXGlue SDK. A third, in `files/`, has nothing to do with the menu: a file chooser, an archive reader, SHA-1 and an
+updater. It is optional too, and needs neither Dear ImGui nor the SDK.
 
 There are no version tags yet: pin a commit, because `main` may change.
 
@@ -343,6 +344,31 @@ setup_frames_.Stop();
   that is up is `SetupDialog::Current()` then.
 - On the way out the program asks the same `pages()`: `will_close(true)`, then `exchange()`.
 
+## Files and the updater
+
+The folder `files/` is a third, optional library, `ports_menu_files`: files that several ports had as identical copies. It
+uses the system and the C++ standard library only, and names no game.
+
+| Header (`ports_menu_files/`) | What it has |
+|---|---|
+| `self_update.h` | `pmenu::update`: asks a GitHub repository for a newer release, downloads it, checks it, exchanges the program's files and starts the new program; at the next start it checks the files and puts an interrupted exchange right. Linux and macOS have the check alone. Its top says what it does, in which order, and what it cannot do: read that before anything else |
+| `file_picker.h` | `pmenu::files::FilePicker`: the system's own window to choose a file or a folder (Windows; elsewhere it answers that there is none) |
+| `tar_extract.h` | `pmenu::files`: opens zip, 7z and rar archives with the `tar.exe` that is part of Windows (elsewhere it answers that it cannot) |
+| `sha1.h` | `pmenu::files::Sha1` |
+
+How a game takes it: set `PMENU_BUILD_FILES` to `ON`, `add_subdirectory` the top folder of this repository and link
+`ports_menu_files`. A program that wants nothing but this part adds the folder `files/` alone. It is compiled as C++23; its
+headers need C++17.
+
+What the updater has to know of the game is in `pmenu::update::Config`: the repository, the name it gives itself, the title of a
+message box, the version, the names of the release's file and of the program, and the files of the player's that are never
+replaced. The game calls `FinishInterrupted` and then `CleanUp` at its start, before it loads any other of its files, and asks
+`HoldExit` before it ends. Where an exchange ends half done and cannot be put right, `FinishInterrupted` says so and the game must
+not go on.
+
+It is under this library's licence and has no code of anybody else's in it. What it uses of others (Windows' HTTP and
+checksum calls and its `tar.exe`, `curl` on Linux and macOS) is part of the system, and nothing of it is shipped.
+
 ## Building
 
 The library compiles against the host's Dear ImGui, 1.92.3 or later: its folder (`PMENU_IMGUI_DIR`), or, in a game's own CMake
@@ -372,7 +398,11 @@ For the window mode add `-DPMENU_SDL3_DIR=<SDL3 source folder>` to the first lin
 `docs/README-linux.md` lists the packages it needs.
 
 `ctest` comes with CMake. It runs the unit tests and every script of the test host, and should end with "100% tests
-passed, 0 tests failed out of 32".
+passed, 0 tests failed out of 39" (36 on Linux, where the updater installs nothing).
+
+The tests of the updater take about a minute and a half. They reach nobody: a small server inside the test program, on
+`127.0.0.1`, stands in for GitHub, and the program folder they update is made up. Not tested are GitHub itself, a real game, a
+real power cut, a disk without second names (only its steps, by a switch), and the window of the file chooser.
 
 ## The test host
 

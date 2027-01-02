@@ -57,6 +57,13 @@ if(PMENU_REXGLUE_TARGETS)
   add_subdirectory(rexglue)
 endif()
 
+# The third, optional part: the helper files and the updater. It needs neither Dear ImGui nor the SDK, and the other two do not
+# know of it. A game that wants it sets this to ON.
+option(PMENU_BUILD_FILES "Build ports_menu_files: the file chooser, the archive reader, SHA-1 and the updater" ${pmenu_top})
+if(PMENU_BUILD_FILES)
+  add_subdirectory(files)
+endif()
+
 if(PMENU_BUILD_TESTHOST)
   add_library(pmenu_imgui STATIC
     "${PMENU_IMGUI_DIR}/imgui.cpp"
@@ -117,6 +124,18 @@ if(PMENU_BUILD_TESTHOST)
   target_compile_features(pmenu_setup_dialog_tests PRIVATE cxx_std_20)
   target_link_libraries(pmenu_setup_dialog_tests PRIVATE ports_menu pmenu_imgui)
 
+  # files/: nothing of ImGui, a server on 127.0.0.1 and made-up folders
+  if(PMENU_BUILD_FILES)
+    add_executable(pmenu_files_tests tests/files_tests.cpp)
+    target_link_libraries(pmenu_files_tests PRIVATE ports_menu_files)
+    add_executable(pmenu_updater_tests tests/updater_tests.cpp)
+    target_link_libraries(pmenu_updater_tests PRIVATE ports_menu_files)
+    if(WIN32)
+      target_compile_definitions(pmenu_updater_tests PRIVATE _CRT_SECURE_NO_WARNINGS)   # getenv
+      target_link_libraries(pmenu_updater_tests PRIVATE ws2_32 bcrypt shell32)
+    endif()
+  endif()
+
   set(host_sources testhost/main.cpp testhost/host.cpp testhost/setup_window.cpp testhost/soft_raster.cpp)
   if(PMENU_SDL3_DIR)
     enable_language(C)
@@ -152,6 +171,18 @@ if(PMENU_BUILD_TESTHOST)
   add_test(NAME setup_pages COMMAND pmenu_setup_pages_tests)
   add_test(NAME setup_dialog COMMAND pmenu_setup_dialog_tests)
   set_tests_properties(setup_pages setup_dialog PROPERTIES TIMEOUT 180)   # an install that is not told to stop is waited for for ever
+  if(PMENU_BUILD_FILES)
+    add_test(NAME files COMMAND pmenu_files_tests "${CMAKE_BINARY_DIR}")
+    set(updater_groups versions check)
+    if(WIN32)
+      list(APPEND updater_groups download exchange cut_short running)
+    else()
+      list(APPEND updater_groups not_here)   # nothing is installed there
+    endif()
+    foreach(g ${updater_groups})
+      add_test(NAME updater_${g} COMMAND pmenu_updater_tests ${g} "${CMAKE_BINARY_DIR}")
+    endforeach()
+  endif()
   file(GLOB host_scripts "${CMAKE_CURRENT_SOURCE_DIR}/testhost/scripts/*.txt")
   foreach(s ${host_scripts})
     get_filename_component(name "${s}" NAME_WE)
