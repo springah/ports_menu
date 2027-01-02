@@ -391,9 +391,14 @@ if (start_.Look() == Found::kNewer) { ... }  // the set-up window, with host.rea
 host.updates.at_start = [this](pmenu::SetupRelease& release) {
   const Found found = start_.Look();
   if (found == Found::kWaiting) return false;
-  release = ...;                             // start_.release(), as in `checked`
+  newest_ = start_.release();                // the updater's own Release, a member: it has the addresses of the download
+  release = ...;                             // what the pages show of newest_: state, message, tag, page_url, installable
   release.skipped = found == Found::kSkipped;
   return true;
+};
+// `checked` stores its answer in newest_ as well, and this installs from there, whoever has asked:
+host.updates.install = [this](const pmenu::SetupRelease&) {
+  installing_ = pmenu::update::DownloadAndInstall(config, newest_, program_folder, progress_);
 };
 host.updates.skip = [](const std::string& tag) { ... };   // into the game's settings file
 host.updates.keeps_previous = config.keep_previous;
@@ -402,6 +407,8 @@ host.updates.keeps_previous = config.keep_previous;
 - The window then opens on the question "Yes, update", "Not now", "Skip this version". After a yes the new version starts by itself.
   With `keeps_previous` it also says "This version's files are then put in a folder named previous version beside the program, if that
   can be done."; without it, nothing about the old version.
+- The `SetupRelease` the pages hand to `install` has no download address in it. A game that installs from anything but the stored
+  `Release` gets "This release has no download with a checksum for this build" at every yes.
 - The answer is not asked for a second time: the page Updates shows what the start found.
 - Where nothing is installed by itself (Linux, macOS) there is no question and no reason to wait. The game looks at `start_` while it
   runs and shows `pmenu::setup_update_notice(tag, version)` with `Menu::notice`.
